@@ -7,7 +7,7 @@ the qdrant chart, named `qdrant-<name>`.
 
 | Field | Default | Description |
 |---|---|---|
-| `version` | required | Qdrant version and chart version, `v1.16.3` or `1.16.3` |
+| `version` | required | Qdrant version and chart version, `v1.20.2` or `1.20.2` |
 | `replicas` | `1` | StatefulSet replicas. More than one requires `cluster.enabled` |
 | `image.repository` | `docker.io/qdrant/qdrant` | The tag always follows `version` |
 | `image.pullPolicy` | `IfNotPresent` | `Always`, `IfNotPresent` or `Never` |

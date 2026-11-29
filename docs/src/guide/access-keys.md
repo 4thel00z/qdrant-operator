@@ -14,7 +14,7 @@ kind: QdrantCluster
 metadata:
   name: my-qdrant
 spec:
-  version: v1.16.3
+  version: v1.20.2
   apiKey:
     autoGenerate: true
     jwtRbac: true

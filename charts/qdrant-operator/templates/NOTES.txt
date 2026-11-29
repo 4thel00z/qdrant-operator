@@ -11,5 +11,5 @@ Create a cluster:
     name: my-qdrant
   spec:
     replicas: 1
-    version: v1.16.3
+    version: v1.20.2
   EOF

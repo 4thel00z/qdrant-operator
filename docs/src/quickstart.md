@@ -13,7 +13,7 @@ metadata:
   name: my-qdrant
 spec:
   replicas: 3
-  version: v1.16.3
+  version: v1.20.2
   resources:
     requests: {cpu: 500m, memory: 1Gi}
     limits: {cpu: "2", memory: 4Gi}
@@ -30,12 +30,12 @@ kubectl get qc my-qdrant -w
 
 ```
 NAME        PHASE     REPLICAS   READY   VERSION   AGE
-my-qdrant   Pending   3          0       v1.16.3   4s
-my-qdrant   Running   3          3       v1.16.3   71s
+my-qdrant   Pending   3          0       v1.20.2   4s
+my-qdrant   Running   3          3       v1.20.2   71s
 ```
 
 Behind the scenes the operator ran `helm upgrade --install qdrant-my-qdrant`
-with the qdrant chart at version 1.16.3. `Running` means the StatefulSet
+with the qdrant chart at version 1.20.2. `Running` means the StatefulSet
 reports as many ready replicas as the spec asks for; the operator checks every
 thirty seconds.
 
