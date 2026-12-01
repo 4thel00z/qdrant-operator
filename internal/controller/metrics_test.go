@@ -66,24 +66,49 @@ func TestOperationOutcomesAreLowerCase(t *testing.T) {
 	if got := testutil.ToFloat64(metrics.Operations.WithLabelValues(domain.Backups.Kind, "completed")); got != 1 {
 		t.Errorf("completed %v", got)
 	}
-	if got := testutil.CollectAndCount(metrics.Operations); got != 2 {
-		t.Errorf("series %d", got)
+	if got := testutil.CollectAndCount(metrics.Operations); got != 6 {
+		t.Errorf("series %d, want the 6 lower-case ones only", got)
 	}
 }
 
-func TestScheduleCompletionIsExportedOnlyOnceABackupCompleted(t *testing.T) {
+func TestScheduleCompletionIsExportedOnlyForActiveSchedulesWithACompletedBackup(t *testing.T) {
 	metrics := newMetrics(t)
-	metrics.SetScheduleCompleted("search", "nightly", time.Time{})
+	metrics.SetScheduleStatus("search", "nightly", domain.BackupScheduleStatus{Phase: domain.ScheduleActive})
 	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
 		t.Errorf("series before a completed backup %d", got)
 	}
 	completed := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
-	metrics.SetScheduleCompleted("search", "nightly", completed)
+	active := domain.BackupScheduleStatus{Phase: domain.ScheduleActive, LastBackupStatus: domain.BackupCompleted, LastBackupTime: completed}
+	metrics.SetScheduleStatus("search", "nightly", active)
 	if got := testutil.ToFloat64(metrics.ScheduleCompleted.WithLabelValues("search", "nightly")); got != float64(completed.Unix()) {
 		t.Errorf("timestamp %v", got)
 	}
+	suspended := active
+	suspended.Phase = domain.ScheduleSuspended
+	metrics.SetScheduleStatus("search", "nightly", suspended)
+	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
+		t.Errorf("series while suspended %d", got)
+	}
+	metrics.SetScheduleStatus("search", "nightly", active)
 	metrics.ForgetSchedule("search", "nightly")
 	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
 		t.Errorf("series after forget %d", got)
+	}
+}
+
+func TestCountersExistAtZeroBeforeTheFirstEvent(t *testing.T) {
+	metrics := newMetrics(t)
+	for _, kind := range []domain.ResourceKind{domain.Backups, domain.Restores, domain.Migrations} {
+		for _, outcome := range []string{"completed", "failed"} {
+			if got := testutil.ToFloat64(metrics.Operations.WithLabelValues(kind.Kind, outcome)); got != 0 {
+				t.Errorf("%s %s = %v, want 0", kind.Kind, outcome, got)
+			}
+		}
+	}
+	if got := testutil.CollectAndCount(metrics.Operations); got != 6 {
+		t.Errorf("operation series %d, want 6", got)
+	}
+	if got := testutil.CollectAndCount(metrics.ReconcileErrors); got != 4 {
+		t.Errorf("reconcile error series %d, want 4", got)
 	}
 }

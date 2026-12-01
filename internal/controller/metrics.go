@@ -19,6 +19,9 @@ var (
 		domain.PhaseUpgrading,
 		domain.PhaseTerminating,
 	}
+	reconciledKinds = []domain.ResourceKind{domain.Clusters, domain.Schedules, domain.Collections, domain.AccessKeys}
+	operationKinds  = []domain.ResourceKind{domain.Backups, domain.Restores, domain.Migrations}
+	outcomes        = []string{"completed", "failed"}
 )
 
 // Metrics are the operator's own Prometheus series, with the names the Python operator exported.
@@ -68,7 +71,21 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			return nil, fmt.Errorf("register operator metrics: %w", err)
 		}
 	}
+	metrics.startCountersAtZero()
 	return metrics, nil
+}
+
+// startCountersAtZero exports every counter series before its first event, since increase() and rate() ignore
+// the first sample of a series and would miss a counter that appears at 1.
+func (m *Metrics) startCountersAtZero() {
+	for _, kind := range reconciledKinds {
+		m.ReconcileErrors.WithLabelValues(kind.Kind)
+	}
+	for _, kind := range operationKinds {
+		for _, outcome := range outcomes {
+			m.Operations.WithLabelValues(kind.Kind, outcome)
+		}
+	}
 }
 
 func (m *Metrics) ReconcileFailed(kind domain.ResourceKind) {
@@ -103,9 +120,11 @@ func (m *Metrics) ForgetCluster(namespace, name string) {
 	m.ClusterCondition.DeletePartialMatch(prometheus.Labels{"namespace": namespace, "name": name})
 }
 
-// SetScheduleCompleted exports the newest completed backup of a schedule; a schedule without one has no series.
-func (m *Metrics) SetScheduleCompleted(namespace, name string, completed time.Time) {
-	if completed.IsZero() {
+// SetScheduleStatus exports the newest completed backup of an active schedule; a suspended schedule or one
+// without a completed backup has no series.
+func (m *Metrics) SetScheduleStatus(namespace, name string, status domain.BackupScheduleStatus) {
+	completed := status.LastCompleted()
+	if status.Phase == domain.ScheduleSuspended || completed.IsZero() {
 		m.ScheduleCompleted.DeleteLabelValues(namespace, name)
 		return
 	}

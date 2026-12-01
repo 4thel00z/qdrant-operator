@@ -56,7 +56,11 @@ func exportedSeries(t *testing.T) []string {
 		Phase:      domain.PhaseRunning,
 		Conditions: []domain.Condition{{Type: "Ready", Status: domain.ConditionTrue, Reason: "AllReplicasReady"}},
 	})
-	metrics.SetScheduleCompleted("ns", "nightly", time.Unix(1, 0))
+	metrics.SetScheduleStatus("ns", "nightly", domain.BackupScheduleStatus{
+		Phase:            domain.ScheduleActive,
+		LastBackupStatus: domain.BackupCompleted,
+		LastBackupTime:   time.Unix(1, 0),
+	})
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatalf("gather: %v", err)

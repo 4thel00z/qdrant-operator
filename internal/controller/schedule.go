@@ -72,7 +72,7 @@ func (r *ScheduleReconciler) Reconcile(ctx context.Context, request ctrl.Request
 	if err != nil {
 		return r.fail(ctx, err)
 	}
-	r.Metrics.SetScheduleCompleted(object.Namespace, object.Name, result.LastCompleted())
+	r.Metrics.SetScheduleStatus(object.Namespace, object.Name, result)
 	if result.ActiveBackup != "" && result.ActiveBackup != current.ActiveBackup {
 		log.FromContext(ctx).Info(fmt.Sprintf("Scheduled backup %s created", result.ActiveBackup))
 	}

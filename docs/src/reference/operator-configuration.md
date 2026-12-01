@@ -138,7 +138,7 @@ endpoint:
 | `qdrant_operator_operation_duration_seconds` | `kind` | Wall time of the same |
 | `qdrant_operator_cluster_phase` | `namespace`, `name`, `phase` | `1` for the cluster's current phase |
 | `qdrant_operator_cluster_condition` | `namespace`, `name`, `type`, `status`, `reason` | `1` for each condition the cluster reports; the series of a condition is replaced when its status or reason changes |
-| `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup; absent until it has one |
+| `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup; absent until it has one and while the schedule is suspended |
 
 Up to 0.8.1 `outcome` repeated the phase (`Completed`, `Failed`) and used `failed` for reconcile
 errors, so one failure kind had two spellings. Queries matching `outcome="Failed"` need to match
@@ -167,5 +167,8 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 name (`<release>-metrics`) when the ServiceMonitor scrapes it; set `prometheusRule.operatorJob` if
 your scrape config names it differently.
 
-A schedule that has never completed a backup has no timestamp series, so `QdrantBackupScheduleStale`
-cannot fire for it; its failed backups raise `QdrantOperationFailed`.
+A schedule that has never completed a backup, or is suspended, has no timestamp series, so
+`QdrantBackupScheduleStale` does not fire for it; failed backups raise `QdrantOperationFailed`.
+`backupMaxAgeHours` applies to every schedule: with the default of 26, a weekly schedule alerts
+between its runs. Raise it above your longest interval, or silence the alert per schedule with a
+`name` matcher in Alertmanager.
