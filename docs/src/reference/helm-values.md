@@ -4,12 +4,15 @@ Each `QdrantCluster` becomes one Helm upgrade or install of the `qdrant`
 chart from `https://qdrant.github.io/qdrant-helm`, at chart version
 `spec.version` without its leading `v`. The values below are passed to the
 Helm SDK as a values map; everything the spec does not cover keeps the chart's default for that
-version.
+version. The optional pod fields (`env`, the security contexts, `priorityClassName`, pull secrets,
+`serviceAccount`, sidecars and additional volumes) are left out of the map while unset.
 
 | Spec field | Chart value |
 |---|---|
 | `replicas` | `replicaCount` |
 | `image.repository`, `image.pullPolicy` | `image.repository`, `image.pullPolicy`. No `image.tag`, so the chart's `appVersion` applies |
+| `image.unprivileged` | `image.useUnprivilegedImage` |
+| `image.pullSecrets` | `imagePullSecrets` |
 | `resources` | `resources` |
 | `persistence.size`, `accessModes`, `storageClassName` | `persistence.size`, `persistence.accessModes`, `persistence.storageClassName` |
 | `snapshotPersistence` | `snapshotPersistence.enabled`, `.size`, `.storageClassName` |
@@ -20,10 +23,15 @@ version.
 | `apiKey.jwtRbac` | `config.service.jwt_rbac` |
 | `metrics` | `metrics.serviceMonitor.enabled` (true only when both `metrics.enabled` and `serviceMonitor.enabled`), `.scrapeInterval`, `.additionalLabels` |
 | `nodeSelector`, `tolerations`, `affinity` | Same names |
+| `podAnnotations`, `podLabels`, `minReadySeconds`, `priorityClassName`, `podSecurityContext`, `containerSecurityContext`, `env`, `sidecarContainers` | Same names |
+| `serviceAccount.annotations` | `serviceAccount.annotations` |
+| `podDisruptionBudget` | `podDisruptionBudget`, enabled when `replicas > 1` unless set |
+| `topologySpread` | `topologySpreadConstraints` |
 | `cluster.enabled` | `config.cluster.enabled` |
 | `cluster.p2p.port`, `cluster.p2p.enableTls` | `config.cluster.p2p.port`, `config.cluster.p2p.enable_tls` |
 | `tls.enabled` | `config.service.enable_tls`, and `config.tls.cert` / `config.tls.key` set to `/qdrant/tls/tls.crt` and `/qdrant/tls/tls.key`; with `cluster.p2p.enableTls` also `config.tls.ca_cert` set to `/qdrant/tls/<tls.caKey>` |
 | `tls.secretRef.name` | `additionalVolumes: [{name: tls, secret: {secretName}}]` and `additionalVolumeMounts: [{name: tls, mountPath: /qdrant/tls, readOnly: true}]` |
+| `additionalVolumes`, `additionalVolumeMounts` | Appended after the TLS entries |
 | `config` | Deep-merged over the `config` entries above; the spec wins on conflicts |
 
 ## Names the chart produces
@@ -47,9 +55,10 @@ resources, the pod names for snapshots and recovery.
 
 ## What the operator does not expose
 
-Chart values without a spec field, among them `ingress`, `podDisruptionBudget`,
-`sidecarContainers`, `additionalVolumes` beyond the TLS mount, `env`,
-`livenessProbe` and friends, `updateStrategy`, `serviceAccount` and
-`podSecurityContext`, keep their chart defaults. `config` reaches Qdrant's
+Chart values without a spec field keep their chart defaults, among them
+`ingress`, the probes, `lifecycle`, `updateStrategy` and
+`serviceAccount.create`/`name` (the latter two exist only in newer charts).
+`updateStrategy` stays with the operator, which sets the StatefulSet's
+partition for the `ShardHealth` rollout. `config` reaches Qdrant's
 configuration file only, not the chart's other values. If you need one of
 them, open an issue with the use case.

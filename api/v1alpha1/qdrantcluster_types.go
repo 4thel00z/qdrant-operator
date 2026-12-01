@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -15,7 +16,7 @@ type QdrantClusterSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:default=1
 	Replicas *int32 `json:"replicas,omitempty"`
-	// Qdrant version, also the qdrant-helm chart version (e.g. v1.16.3)
+	// Qdrant version, also the qdrant-helm chart version (e.g. v1.20.2)
 	// +kubebuilder:validation:Pattern=`^v?[0-9]+\.[0-9]+\.[0-9]+$`
 	Version string `json:"version"`
 	// +optional
@@ -68,10 +69,45 @@ type QdrantClusterSpec struct {
 	// How pods are restarted when the pod template changes
 	// +optional
 	Rollout *ClusterRollout `json:"rollout,omitempty"`
+	// Extra environment variables of the Qdrant container, e.g. QDRANT__ settings from a Secret
+	// +optional
+	Env []corev1.EnvVar `json:"env,omitempty"`
+	// PriorityClass of the Qdrant pods
+	// +optional
+	PriorityClassName string `json:"priorityClassName,omitempty"`
+	// ServiceAccount the chart creates for the Qdrant pods
+	// +optional
+	ServiceAccount *ClusterServiceAccount `json:"serviceAccount,omitempty"`
+	// Merged over the chart's default (fsGroup 3000)
+	// +optional
+	PodSecurityContext *corev1.PodSecurityContext `json:"podSecurityContext,omitempty"`
+	// Merged over the chart's default for the Qdrant container (non-root user 1000, read-only root filesystem)
+	// +optional
+	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
+	// Containers that run next to Qdrant in every pod
+	// +optional
+	// +kubebuilder:validation:items:Type=object
+	// +kubebuilder:validation:items:XPreserveUnknownFields
+	SidecarContainers []apiextensionsv1.JSON `json:"sidecarContainers,omitempty"`
+	// Pod volumes in addition to the data, snapshot and TLS volumes
+	// +optional
+	// +kubebuilder:validation:items:Type=object
+	// +kubebuilder:validation:items:XPreserveUnknownFields
+	AdditionalVolumes []apiextensionsv1.JSON `json:"additionalVolumes,omitempty"`
+	// Mounts of additionalVolumes into the Qdrant container
+	// +optional
+	AdditionalVolumeMounts []corev1.VolumeMount `json:"additionalVolumeMounts,omitempty"`
 	// +optional
 	// +kubebuilder:validation:Type=object
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Config *apiextensionsv1.JSON `json:"config,omitempty"`
+}
+
+// ClusterServiceAccount configures the ServiceAccount the chart creates for the pods, named qdrant-<cluster>.
+type ClusterServiceAccount struct {
+	// e.g. eks.amazonaws.com/role-arn or iam.gke.io/gcp-service-account for Qdrant's own S3 snapshot storage
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 type ClusterImage struct {
@@ -82,6 +118,12 @@ type ClusterImage struct {
 	// +kubebuilder:validation:Enum=Always;IfNotPresent;Never
 	// +kubebuilder:default=IfNotPresent
 	PullPolicy string `json:"pullPolicy,omitempty"`
+	// Secrets for pulling the image from a private registry
+	// +optional
+	PullSecrets []corev1.LocalObjectReference `json:"pullSecrets,omitempty"`
+	// Use the -unprivileged image variant, which drops the chart's root init container that chowns the volumes; needed under the restricted Pod Security Standard
+	// +optional
+	Unprivileged bool `json:"unprivileged,omitempty"`
 }
 
 type ClusterResources struct {

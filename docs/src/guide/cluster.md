@@ -143,6 +143,62 @@ through to the chart. Qdrant holds its HNSW graphs in memory, so memory
 requests should track the indexed vectors; the chart sets no default
 requests.
 
+## Pod security and other pod settings
+
+```yaml
+spec:
+  image:
+    unprivileged: true          # the -unprivileged image; no root init container
+    pullSecrets: [{name: registry-credentials}]
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containerSecurityContext:
+    capabilities: {drop: [ALL]}
+    seccompProfile: {type: RuntimeDefault}
+  priorityClassName: search-critical
+  env:
+    - name: QDRANT__LOG_LEVEL
+      value: DEBUG
+  serviceAccount:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/qdrant
+  sidecarContainers:
+    - name: log-shipper
+      image: fluent/fluent-bit:3.2
+  additionalVolumes:
+    - {name: cache, emptyDir: {sizeLimit: 1Gi}}
+  additionalVolumeMounts:
+    - {name: cache, mountPath: /cache}
+```
+
+The block above is what a namespace that enforces the
+[restricted Pod Security Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted)
+needs. The chart already runs Qdrant as user 1000 with a read-only root
+filesystem and no privilege escalation; the two security contexts add the
+seccomp profile and drop all capabilities. `image.unprivileged` switches to
+Qdrant's `-unprivileged` image, which removes the chart's
+`ensure-dir-ownership` init container: that container runs `chown` as root
+and the restricted standard rejects it. On an existing cluster that init
+container has already given the volumes to user 1000 and group 3000, so the
+switch only restarts the pods. Sidecar containers must meet the same
+standard.
+
+Both security contexts are merged over the chart's defaults (`fsGroup: 3000`
+for the pod, user 1000 and the read-only root filesystem for the container),
+so a field you leave out keeps the chart's value. `env` entries are added to
+the Qdrant container after the operator's own; Qdrant reads `QDRANT__`
+variables as configuration, which is the way to take a setting from a Secret
+(`valueFrom.secretKeyRef`). `serviceAccount.annotations` go on the
+ServiceAccount the chart creates for the pods, named `qdrant-<name>`. Backups
+and restores do not need them: the operator, not Qdrant, talks to the bucket.
+They matter when `config` points Qdrant's own snapshot storage at S3.
+`sidecarContainers` run in every pod next to Qdrant; `additionalVolumes`
+follow the TLS volume when TLS is on.
+
+Every one of these fields is left out of the Helm values while it is unset,
+so adding them to the API did not change the release of an existing cluster.
+
 ## Service
 
 ```yaml
