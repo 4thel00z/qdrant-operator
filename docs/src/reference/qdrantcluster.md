@@ -66,7 +66,7 @@ cannot change (the size rules use CEL `quantity()`, Kubernetes 1.29 or newer); `
 | `version` | `spec.version` as last applied |
 | `helmRelease` | `qdrant-<name>` |
 | `endpoint` | `http(s)://qdrant-<name>.<namespace>.svc.cluster.local:6333` |
-| `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready |
+| `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready, `False` with `VersionSkipBlocked` when `version` skips minor versions (override with the annotation `qdrant.io/allow-version-skip: "true"`) |
 | `conditions[Ready]` | `AllReplicasReady` or `ReplicasNotReady`, message `n/m replicas ready` |
 | `observedGeneration` | Spec generation the last apply reflects |
 

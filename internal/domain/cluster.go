@@ -275,6 +275,7 @@ type ClusterSpec struct {
 	Rollout             RolloutStrategy
 	MinReadySeconds     int
 	Config              JSON
+	AllowVersionSkip    bool
 }
 
 // DefaultClusterSpec carries the defaults of the QdrantCluster CRD.

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -32,7 +33,7 @@ type ClusterReconciler struct {
 func (r *ClusterReconciler) SetupWithManager(manager ctrl.Manager, concurrency int) error {
 	return ctrl.NewControllerManagedBy(manager).
 		Named("qdrantcluster").
-		For(&qdrantv1alpha1.QdrantCluster{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&qdrantv1alpha1.QdrantCluster{}, builder.WithPredicates(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}))).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
 		Complete(r)
 }
@@ -56,16 +57,20 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 	if err != nil {
 		return r.invalid(err)
 	}
+	spec.AllowVersionSkip = object.Annotations[domain.AllowVersionSkipAnnotation] == "true"
 	now := r.Clock()
 	memory := r.memory.load(request.NamespacedName, now)
-	if r.applyDue(object, current, memory, now) {
+	if r.applyDue(object, spec, current, memory, now) {
 		return r.apply(ctx, request.NamespacedName, spec, object, current, memory, now)
 	}
 	return r.observe(ctx, request.NamespacedName, spec, object, current, memory, now)
 }
 
-func (r *ClusterReconciler) applyDue(object *qdrantv1alpha1.QdrantCluster, current domain.ClusterStatus, memory clusterMemory, now time.Time) bool {
+func (r *ClusterReconciler) applyDue(object *qdrantv1alpha1.QdrantCluster, spec domain.ClusterSpec, current domain.ClusterStatus, memory clusterMemory, now time.Time) bool {
 	if object.Generation != current.ObservedGeneration || memory.lastApply.IsZero() {
+		return true
+	}
+	if spec.AllowVersionSkip && domain.VersionStep(current.Version, spec.Version) != nil && !usecases.IsApplyFailed(current.Conditions) {
 		return true
 	}
 	return usecases.IsApplyFailed(current.Conditions) && now.Sub(memory.lastApply) >= r.Timing.HelmRetry
@@ -84,10 +89,14 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 	if Interrupted(ctx) {
 		return ctrl.Result{}, ctx.Err()
 	}
+	var skip *usecases.VersionSkipError
 	var pending *usecases.ScaleDownPendingError
 	var rolling *usecases.RolloutInProgressError
 	var release *usecases.ReleaseApplyError
 	switch {
+	case errors.As(err, &skip):
+		r.Recorder.Eventf(object, nil, corev1.EventTypeWarning, usecases.VersionSkipBlocked, "Reconcile", "%s", skip.Message)
+		return r.writeAndRetry(ctx, object, &skip.Status, err, r.observeInterval(current.Phase))
 	case errors.As(err, &pending):
 		return r.writeAndRetry(ctx, object, &pending.Status, err, r.Timing.ScaleDownPoll)
 	case errors.As(err, &rolling):

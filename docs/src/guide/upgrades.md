@@ -98,8 +98,30 @@ Take a `QdrantBackup` first. Because `version` is also the chart version,
 read the chart's release notes along with Qdrant's: a chart release can
 change defaults or rename values that your `config` relies on. Qdrant
 supports rolling upgrades between adjacent minor versions in distributed
-mode; check the Qdrant release notes before skipping versions or crossing a
-major one. Downgrades are not guaranteed.
+mode. Downgrades are not guaranteed.
+
+The operator enforces the adjacent-minor rule. A `version` that is more than
+one minor version away from `status.version` (the last version it applied),
+in either direction, or in another major version, is not applied: the phase
+stays where it was, the `Progressing` condition turns `False` with reason
+`VersionSkipBlocked` and names the next minor version, and a `Warning` event
+with the same reason is recorded. Step through each minor version instead:
+
+```sh
+kubectl patch qc my-qdrant --type merge -p '{"spec":{"version":"v1.17.1"}}'
+kubectl wait qc my-qdrant --for=jsonpath='{.status.phase}'=Running --timeout=30m
+kubectl patch qc my-qdrant --type merge -p '{"spec":{"version":"v1.18.0"}}'
+```
+
+To apply the jump anyway, for example to a cluster you are about to restore
+into, annotate the cluster; the operator applies the held version right away:
+
+```sh
+kubectl annotate qc my-qdrant qdrant.io/allow-version-skip=true
+```
+
+Remove the annotation afterwards so the next skip is caught again. Versions
+that are not `MAJOR.MINOR.PATCH`, with or without a `v`, are not checked.
 
 ## Scaling
 
