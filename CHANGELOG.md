@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.0](https://github.com/4thel00z/qdrant-operator/compare/v0.8.1...v0.9.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cluster:** the outcome label of qdrant_operator_operations_total is lowercase (completed, failed); 0.8.x used Completed/Failed for finished operations and failed for reconcile errors.
+
+### Features
+
+* **chart:** PrometheusRule with cluster, operation and operator alerts ([0fa0710](https://github.com/4thel00z/qdrant-operator/commit/0fa0710926bc9b5ff236aeaa0ffd6126834299ee))
+* **chart:** PrometheusRule with cluster, operation and operator alerts ([b1c7779](https://github.com/4thel00z/qdrant-operator/commit/b1c7779f95838473dc0d08424edf40064d987dea))
+* **cluster:** expose pod security, env and extra pod settings ([168885a](https://github.com/4thel00z/qdrant-operator/commit/168885a273d720d99e98b683763732d270e22b2d))
+* **cluster:** expose pod security, env and extra pod settings ([5ff955b](https://github.com/4thel00z/qdrant-operator/commit/5ff955b1cfba464eee7b5d3483665bb9fb55d1a4))
+* **cluster:** hold back version changes that skip minor versions ([e3eb0c8](https://github.com/4thel00z/qdrant-operator/commit/e3eb0c87831c39571d55692045ae90a4254f4e16))
+* **cluster:** hold back version changes that skip minor versions ([5bfddb9](https://github.com/4thel00z/qdrant-operator/commit/5bfddb97842fa65585291a051bbbe9f616bb82fe))
+* **metrics:** export resources waiting for a dependency ([025938c](https://github.com/4thel00z/qdrant-operator/commit/025938c8dafea3a28d64990f5e8e3877a38126a7))
+
+
+### Bug Fixes
+
+* **chart:** keep the resource namespace label on ServiceMonitor scrapes ([0e728e6](https://github.com/4thel00z/qdrant-operator/commit/0e728e66b9f70ff7e706cbc153cad7fa7c93f6a6))
+* **chart:** render the PrometheusRule template without prometheusRule values ([4e978d4](https://github.com/4thel00z/qdrant-operator/commit/4e978d4ee6a5d05aeaf8e28e1142705d0a96b483))
+* **cluster:** clear ScaleDownUnsafe once no shard is stranded ([2184a0e](https://github.com/4thel00z/qdrant-operator/commit/2184a0efda9700b0738dadcc1b36fef2489973f0))
+* **cluster:** keep a version skip blocked after the next observe ([18014c0](https://github.com/4thel00z/qdrant-operator/commit/18014c055db63fa059c9a6ca9ce56e84311d55a4))
+* **metrics:** export cluster conditions written on the retry path ([b9385f1](https://github.com/4thel00z/qdrant-operator/commit/b9385f1a111bd76cdeaea63c5c7da9c31d6d8336))
+* **metrics:** start counters at zero and drop suspended schedules ([214d896](https://github.com/4thel00z/qdrant-operator/commit/214d896ad0970a4498daa092ab962d4a7a740310))
+* **qdrant:** name why a cluster does not answer /readyz ([23e5564](https://github.com/4thel00z/qdrant-operator/commit/23e55642c5197ed98c4245800ea1eb676a0c2715))
+
 ## [0.8.1](https://github.com/4thel00z/qdrant-operator/compare/v0.8.0...v0.8.1) (2026-12-01)
 
 
