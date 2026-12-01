@@ -10,7 +10,7 @@ what each field becomes.
 
 ```yaml
 spec:
-  version: v1.16.3
+  version: v1.20.2
   image:
     repository: docker.io/qdrant/qdrant
     pullPolicy: IfNotPresent

@@ -170,7 +170,7 @@ metadata:
   namespace: default
 spec:
   replicas: 3
-  version: v1.16.3
+  version: v1.20.2
   resources:
     requests:
       cpu: "500m"

@@ -16,7 +16,7 @@ const (
 	operatorNamespace = "qdrant-system"
 	operatorSelector  = "app.kubernetes.io/name=qdrant-operator"
 	clusterName       = "store"
-	qdrantVersion     = "v1.16.3"
+	qdrantVersion     = "v1.20.2"
 	collectionName    = "docs"
 	restoredName      = "docs-restored"
 	accessKeyName     = "reader"
