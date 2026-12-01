@@ -12,7 +12,7 @@ import (
 
 // ReconcileCluster applies the Helm release of a QdrantCluster.
 //
-// Execute returns ScaleDownPendingError, RolloutInProgressError or ReleaseApplyError, each carrying
+// Execute returns VersionSkipError, ScaleDownPendingError, RolloutInProgressError or ReleaseApplyError, each carrying
 // the status to write before the caller retries, and plain errors for everything else.
 type ReconcileCluster struct {
 	Helm       ports.Helm
@@ -22,10 +22,21 @@ type ReconcileCluster struct {
 	Random     io.Reader
 }
 
+const VersionSkipBlocked = "VersionSkipBlocked"
+
 // IsApplyFailed reports whether the conditions record a failed helm apply.
 func IsApplyFailed(conditions []domain.Condition) bool {
+	return progressStoppedBy(conditions, "HelmApplyFailed")
+}
+
+// IsVersionSkipBlocked reports whether the conditions record a version change held back for skipping minor versions.
+func IsVersionSkipBlocked(conditions []domain.Condition) bool {
+	return progressStoppedBy(conditions, VersionSkipBlocked)
+}
+
+func progressStoppedBy(conditions []domain.Condition, reason string) bool {
 	for _, condition := range conditions {
-		if condition.Type == "Progressing" && condition.Status == domain.ConditionFalse && condition.Reason == "HelmApplyFailed" {
+		if condition.Type == "Progressing" && condition.Status == domain.ConditionFalse && condition.Reason == reason {
 			return true
 		}
 	}
@@ -33,6 +44,12 @@ func IsApplyFailed(conditions []domain.Condition) bool {
 }
 
 func (r ReconcileCluster) Execute(ctx context.Context, spec domain.ClusterSpec, generation int64, current domain.ClusterStatus) (domain.ClusterStatus, error) {
+	if err := domain.VersionStep(current.Version, spec.Version); err != nil && !spec.AllowVersionSkip {
+		message := fmt.Sprintf("%s, or set the annotation %s=true", err, domain.AllowVersionSkipAnnotation)
+		blocked := withProgress(r.Clock, current, "Progressing", false, VersionSkipBlocked, message)
+		blocked.ObservedGeneration = generation
+		return current, &VersionSkipError{Message: message, Status: blocked}
+	}
 	if err := (GenerateAPIKeys{Kubernetes: r.Kubernetes, Random: r.Random}).Execute(ctx, spec); err != nil {
 		return current, err
 	}
@@ -59,7 +76,7 @@ func (r ReconcileCluster) Execute(ctx context.Context, spec domain.ClusterSpec, 
 	if err != nil {
 		return current, fmt.Errorf("check helm release: %w", err)
 	}
-	if exists && !recreated && current.AppliedHash == digest && !IsApplyFailed(current.Conditions) {
+	if exists && !recreated && current.AppliedHash == digest && !IsApplyFailed(current.Conditions) && !IsVersionSkipBlocked(current.Conditions) {
 		current.ObservedGeneration = generation
 		return current, nil
 	}

@@ -37,3 +37,11 @@ type ShardsUnsafeError struct {
 }
 
 func (e *ShardsUnsafeError) Error() string { return e.Message }
+
+// VersionSkipError means the version change skips minor releases; Status carries the blocking condition.
+type VersionSkipError struct {
+	Message string
+	Status  domain.ClusterStatus
+}
+
+func (e *VersionSkipError) Error() string { return e.Message }
