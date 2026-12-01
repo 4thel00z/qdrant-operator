@@ -138,6 +138,7 @@ endpoint:
 | `qdrant_operator_operation_duration_seconds` | `kind` | Wall time of the same |
 | `qdrant_operator_cluster_phase` | `namespace`, `name`, `phase` | `1` for the cluster's current phase |
 | `qdrant_operator_cluster_condition` | `namespace`, `name`, `type`, `status`, `reason` | `1` for each condition the cluster reports; the series of a condition is replaced when its status or reason changes |
+| `qdrant_operator_resource_waiting` | `kind`, `namespace`, `name` | `1` while a backup, restore, migration, schedule, collection or access key waits for a cluster, source or secret that is missing, not ready or unreachable; each wait is also a `Waiting` Warning event naming it |
 | `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup; absent until it has one and while the schedule is suspended |
 
 Up to 0.8.1 `outcome` repeated the phase (`Completed`, `Failed`) and used `failed` for reconcile
@@ -159,6 +160,7 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 | `QdrantClusterScaleDownUnsafe` | warning | A scale-down would remove pods holding shard replicas, for 5 minutes |
 | `QdrantClusterDeadPeers` | warning | `DeadPeers=True` for 30 minutes; the `reason` label tells `ShardsLost` from `RestoringReplicas` |
 | `QdrantOperationFailed` | warning | A backup, restore or migration failed in the last hour |
+| `QdrantResourceWaiting` | warning | A resource waits for a missing, unready or unreachable dependency for 30 minutes |
 | `QdrantBackupScheduleStale` | warning | A schedule's newest completed backup is older than `prometheusRule.backupMaxAgeHours` (26) |
 | `QdrantOperatorReconcileErrors` | warning | Reconciles of one kind keep failing for 30 minutes |
 | `QdrantOperatorDown` | critical | No scrape of the operator succeeds for 10 minutes |

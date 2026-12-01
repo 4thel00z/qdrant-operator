@@ -32,6 +32,7 @@ type Metrics struct {
 	ClusterPhase      *prometheus.GaugeVec
 	ClusterCondition  *prometheus.GaugeVec
 	ScheduleCompleted *prometheus.GaugeVec
+	ResourceWaiting   *prometheus.GaugeVec
 }
 
 func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
@@ -61,10 +62,14 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Name: "qdrant_operator_schedule_last_completed_backup_timestamp_seconds",
 			Help: "Completion time of the newest completed backup of a QdrantBackupSchedule",
 		}, []string{"namespace", "name"}),
+		ResourceWaiting: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "qdrant_operator_resource_waiting",
+			Help: "1 while a resource waits for a cluster, source or secret that is missing, not ready or unreachable",
+		}, []string{"kind", "namespace", "name"}),
 	}
 	collectors := []prometheus.Collector{
 		metrics.ReconcileErrors, metrics.Operations, metrics.OperationDuration,
-		metrics.ClusterPhase, metrics.ClusterCondition, metrics.ScheduleCompleted,
+		metrics.ClusterPhase, metrics.ClusterCondition, metrics.ScheduleCompleted, metrics.ResourceWaiting,
 	}
 	for _, collector := range collectors {
 		if err := registerer.Register(collector); err != nil {
@@ -133,4 +138,12 @@ func (m *Metrics) SetScheduleStatus(namespace, name string, status domain.Backup
 
 func (m *Metrics) ForgetSchedule(namespace, name string) {
 	m.ScheduleCompleted.DeleteLabelValues(namespace, name)
+}
+
+func (m *Metrics) SetWaiting(kind domain.ResourceKind, namespace, name string, waiting bool) {
+	if !waiting {
+		m.ResourceWaiting.DeleteLabelValues(kind.Kind, namespace, name)
+		return
+	}
+	m.ResourceWaiting.WithLabelValues(kind.Kind, namespace, name).Set(1)
 }

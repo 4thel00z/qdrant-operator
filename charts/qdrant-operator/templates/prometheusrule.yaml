@@ -30,7 +30,7 @@ spec:
             severity: warning
           annotations:
             summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has been {{ $labels.phase }} for a long time`}}
-            description: {{`A rollout or start-up is stuck. The Progressing and Ready conditions name the pod or the shard replicas it waits for.`}}
+            description: {{`A rollout or start-up is stuck. The Progressing and Ready conditions name the pod or the shard replicas it waits for; kubectl describe statefulset -n {{ $labels.namespace }} qdrant-{{ $labels.name }} shows pods the StatefulSet cannot create.`}}
         - alert: QdrantClusterReplicasNotReady
           expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="Ready", status="False"}) == 1
           for: 15m
@@ -38,7 +38,7 @@ spec:
             severity: warning
           annotations:
             summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has pods that are not ready`}}
-            description: {{`kubectl get pods -n {{ $labels.namespace }} -l app.kubernetes.io/instance=qdrant-{{ $labels.name }}`}}
+            description: {{`kubectl get pods -n {{ $labels.namespace }} -l app.kubernetes.io/instance=qdrant-{{ $labels.name }} shows pods that do not start; when a pod is missing, kubectl describe statefulset -n {{ $labels.namespace }} qdrant-{{ $labels.name }} shows why it could not be created.`}}
         - alert: QdrantClusterHelmApplyFailing
           expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="Progressing", status="False", reason="HelmApplyFailed"}) == 1
           for: 15m
@@ -79,6 +79,14 @@ spec:
           annotations:
             summary: {{`A {{ $labels.kind }} failed in the last hour`}}
             description: {{`kubectl get {{ $labels.kind | toLower }}s -A shows which one; its status.error holds the reason.`}}
+        - alert: QdrantResourceWaiting
+          expr: max by (kind, namespace, name) (qdrant_operator_resource_waiting) == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`"{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has been waiting for 30 minutes"`}}
+            description: {{`It depends on a cluster, source or secret that is missing, not ready or unreachable. kubectl describe {{ $labels.kind | toLower }} -n {{ $labels.namespace }} {{ $labels.name }} shows a Waiting event that names it.`}}
         - alert: QdrantBackupScheduleStale
           expr: time() - qdrant_operator_schedule_last_completed_backup_timestamp_seconds > {{ mul $rule.backupMaxAgeHours 3600 }}
           labels:

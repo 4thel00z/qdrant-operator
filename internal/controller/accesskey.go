@@ -29,7 +29,7 @@ func (r *AccessKeyReconciler) SetupWithManager(manager ctrl.Manager, concurrency
 		Named("qdrantaccesskey").
 		For(&qdrantv1alpha1.QdrantAccessKey{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
-		Complete(r)
+		Complete(TrackWaiting{Reconciler: r, Kind: domain.AccessKeys, Metrics: r.Metrics})
 }
 
 func (r *AccessKeyReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
@@ -59,7 +59,7 @@ func (r *AccessKeyReconciler) Reconcile(ctx context.Context, request ctrl.Reques
 		return ctrl.Result{}, ctx.Err()
 	}
 	if usecases.Retryable(err) {
-		return RetryAfter(ctx, err, r.Timing.Retry)
+		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if err != nil {
 		return r.fail(ctx, object, current, err)
