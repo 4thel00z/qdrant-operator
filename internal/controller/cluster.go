@@ -115,11 +115,13 @@ func (r *ClusterReconciler) observeInterval(phase domain.ClusterPhase) time.Dura
 }
 
 func (r *ClusterReconciler) writeAndRetry(ctx context.Context, object *qdrantv1alpha1.QdrantCluster, status *domain.ClusterStatus, cause error, delay time.Duration) (ctrl.Result, error) {
-	if status != nil {
-		if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(*status)); err != nil {
-			return ctrl.Result{}, err
-		}
+	if status == nil {
+		return RetryAfter(ctx, cause, delay)
 	}
+	if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(*status)); err != nil {
+		return ctrl.Result{}, err
+	}
+	r.Metrics.SetClusterStatus(object.Namespace, object.Name, *status)
 	return RetryAfter(ctx, cause, delay)
 }
 
