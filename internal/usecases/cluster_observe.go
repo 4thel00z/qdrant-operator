@@ -42,6 +42,9 @@ func (o ObserveCluster) Execute(ctx context.Context, spec domain.ClusterSpec, cu
 	if ready && !IsApplyFailed(current.Conditions) {
 		conditions = domain.SetCondition(conditions, ProgressCondition(o.Clock, "Progressing", false, "RolloutComplete", "StatefulSet rollout complete"))
 	}
+	if err := spec.HeldVersion(current.Version); err != nil {
+		conditions = domain.SetCondition(conditions, ProgressCondition(o.Clock, "Progressing", false, VersionSkipBlocked, err.Error()))
+	}
 	current.Phase = phase
 	current.Replicas = spec.Replicas
 	current.ReadyReplicas = observed.ReadyReplicas

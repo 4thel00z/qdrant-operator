@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/4thel00z/qdrant-operator/internal/domain"
@@ -43,5 +44,20 @@ func TestParseQdrantVersionAcceptsAnOptionalPrefix(t *testing.T) {
 		if _, ok := domain.ParseQdrantVersion(text); ok {
 			t.Errorf("%q parsed", text)
 		}
+	}
+}
+
+func TestHeldVersionNamesTheAnnotationAndHonoursIt(t *testing.T) {
+	spec := domain.DefaultClusterSpec("db", "search", "v1.20.2")
+	err := spec.HeldVersion("v1.18.0")
+	if err == nil || !strings.Contains(err.Error(), domain.AllowVersionSkipAnnotation+"=true") {
+		t.Fatalf("held %v", err)
+	}
+	if err := spec.HeldVersion("v1.19.1"); err != nil {
+		t.Errorf("adjacent step held: %v", err)
+	}
+	spec.AllowVersionSkip = true
+	if err := spec.HeldVersion("v1.18.0"); err != nil {
+		t.Errorf("allowed skip held: %v", err)
 	}
 }

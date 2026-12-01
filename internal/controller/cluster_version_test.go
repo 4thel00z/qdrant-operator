@@ -96,3 +96,47 @@ func TestClusterControllerRecordsAWarningForAVersionSkip(t *testing.T) {
 		return false, fmt.Sprintf("events %+v", recorded.Items)
 	})
 }
+
+// On a real cluster the periodic observe replaces the blocked Progressing condition once the StatefulSet
+// is ready; envtest has no StatefulSet controller, so the test replaces it the same way.
+func TestClusterControllerAppliesAnAllowedSkipAfterObserveReplacedTheCondition(t *testing.T) {
+	ctx := context.Background()
+	helm := newClusterHelm(false)
+	w := startWorld(t, nil, registerSlowClusters(helm))
+	create(t, w, clusterObject("db", clusterSpec(1)))
+	eventually(t, func() (bool, string) {
+		return chartVersion(helm, w.Namespace) == "1.16.3", "first apply missing"
+	})
+
+	object := clusterFetch(t, w, "db")
+	object.Spec.Version = "v1.20.2"
+	if err := w.Direct.Update(ctx, object); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() (bool, string) {
+		condition, _ := statusCondition(clusterFetch(t, w, "db"), "Progressing")
+		return condition.Reason == usecases.VersionSkipBlocked, fmt.Sprintf("progressing %+v", condition)
+	})
+	object = clusterFetch(t, w, "db")
+	for index, condition := range object.Status.Conditions {
+		if condition.Type != "Progressing" {
+			continue
+		}
+		object.Status.Conditions[index].Reason = "RolloutComplete"
+		object.Status.Conditions[index].Message = "StatefulSet rollout complete"
+	}
+	if err := w.Direct.Status().Update(ctx, object); err != nil {
+		t.Fatal(err)
+	}
+
+	object = clusterFetch(t, w, "db")
+	patch := client.MergeFrom(object.DeepCopy())
+	object.Annotations = map[string]string{domain.AllowVersionSkipAnnotation: "true"}
+	if err := w.Direct.Patch(ctx, object, patch); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() (bool, string) {
+		version := chartVersion(helm, w.Namespace)
+		return version == "1.20.2", fmt.Sprintf("chart %q", version)
+	})
+}

@@ -44,8 +44,8 @@ func progressStoppedBy(conditions []domain.Condition, reason string) bool {
 }
 
 func (r ReconcileCluster) Execute(ctx context.Context, spec domain.ClusterSpec, generation int64, current domain.ClusterStatus) (domain.ClusterStatus, error) {
-	if err := domain.VersionStep(current.Version, spec.Version); err != nil && !spec.AllowVersionSkip {
-		message := fmt.Sprintf("%s, or set the annotation %s=true", err, domain.AllowVersionSkipAnnotation)
+	if err := spec.HeldVersion(current.Version); err != nil {
+		message := err.Error()
 		blocked := withProgress(r.Clock, current, "Progressing", false, VersionSkipBlocked, message)
 		blocked.ObservedGeneration = generation
 		return current, &VersionSkipError{Message: message, Status: blocked}

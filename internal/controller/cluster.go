@@ -70,7 +70,7 @@ func (r *ClusterReconciler) applyDue(object *qdrantv1alpha1.QdrantCluster, spec 
 	if object.Generation != current.ObservedGeneration || memory.lastApply.IsZero() {
 		return true
 	}
-	if spec.AllowVersionSkip && usecases.IsVersionSkipBlocked(current.Conditions) {
+	if spec.AllowVersionSkip && domain.VersionStep(current.Version, spec.Version) != nil && !usecases.IsApplyFailed(current.Conditions) {
 		return true
 	}
 	return usecases.IsApplyFailed(current.Conditions) && now.Sub(memory.lastApply) >= r.Timing.HelmRetry

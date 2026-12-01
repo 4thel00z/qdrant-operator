@@ -81,3 +81,25 @@ func TestReconcileStepsOneMinorVersion(t *testing.T) {
 	clusterAssertEqual(t, stepped.Version, "v1.17.1")
 	clusterAssertEqual(t, helm.ApplyCalls(), 2)
 }
+
+func TestObserveKeepsAVersionSkipBlockedOnAReadyCluster(t *testing.T) {
+	ctx := context.Background()
+	kubernetes := clusterKubernetes()
+	use := clusterReconciler(fakes.NewCountingHelm(), kubernetes, fakes.NewQdrant())
+	observe := usecases.ObserveCluster{Kubernetes: kubernetes, Clock: clusterClock}
+	applied := reconcileOK(t, use, clusterSpec(t, 2, domain.JSON{"version": "v1.16.3"}), 1, clusterPending())
+	kubernetes.StatefulSets[clusterStsKey] = domain.StatefulSetStatus{Replicas: 2, ReadyReplicas: 2}
+	target := clusterSpec(t, 2, domain.JSON{"version": "v1.20.2"})
+	skip := blockedSkip(t, use, target, 2, applied)
+
+	observed, err := observe.Execute(ctx, target, skip.Status)
+	clusterOK(t, err)
+
+	clusterAssertEqual(t, conditionsOf(observed)["Progressing"], conditionState{domain.ConditionFalse, usecases.VersionSkipBlocked})
+	clusterAssertEqual(t, observed.Phase, domain.PhaseRunning)
+
+	target.AllowVersionSkip = true
+	allowed, err := observe.Execute(ctx, target, skip.Status)
+	clusterOK(t, err)
+	clusterAssertEqual(t, conditionsOf(allowed)["Progressing"].Reason, "RolloutComplete")
+}

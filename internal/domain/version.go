@@ -59,3 +59,15 @@ func VersionStep(from string, to string) error {
 	}
 	return nil
 }
+
+// HeldVersion explains why the operator holds back this spec's version on a cluster running applied;
+// nil when the change may go ahead.
+func (c ClusterSpec) HeldVersion(applied string) error {
+	if c.AllowVersionSkip {
+		return nil
+	}
+	if err := VersionStep(applied, c.Version); err != nil {
+		return fmt.Errorf("%w, or set the annotation %s=true", err, AllowVersionSkipAnnotation)
+	}
+	return nil
+}
