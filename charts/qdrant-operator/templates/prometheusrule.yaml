@@ -1,0 +1,115 @@
+{{- $rule := .Values.prometheusRule | default dict }}
+{{- if and .Values.metrics.enabled $rule.enabled }}
+{{- $job := $rule.operatorJob | default (printf "%s-metrics" (include "qdrant-operator.fullname" .)) }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "qdrant-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "qdrant-operator.labels" . | nindent 4 }}
+    {{- with $rule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: qdrant-operator.clusters
+      rules:
+        - alert: QdrantClusterFailed
+          expr: max by (namespace, name) (qdrant_operator_cluster_phase{phase="Failed"}) == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} is Failed`}}
+            description: {{`kubectl describe qc -n {{ $labels.namespace }} {{ $labels.name }} shows the error in the conditions and events.`}}
+        - alert: QdrantClusterNotSettled
+          expr: max by (namespace, name, phase) (qdrant_operator_cluster_phase{phase=~"Pending|Upgrading"}) == 1
+          for: {{ $rule.settleTimeout }}
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has been {{ $labels.phase }} for a long time`}}
+            description: {{`A rollout or start-up is stuck. The Progressing and Ready conditions name the pod or the shard replicas it waits for; kubectl describe statefulset -n {{ $labels.namespace }} qdrant-{{ $labels.name }} shows pods the StatefulSet cannot create.`}}
+        - alert: QdrantClusterReplicasNotReady
+          expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="Ready", status="False"}) == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has pods that are not ready`}}
+            description: {{`kubectl get pods -n {{ $labels.namespace }} -l app.kubernetes.io/instance=qdrant-{{ $labels.name }} shows pods that do not start; when a pod is missing, kubectl describe statefulset -n {{ $labels.namespace }} qdrant-{{ $labels.name }} shows why it could not be created.`}}
+        - alert: QdrantClusterHelmApplyFailing
+          expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="Progressing", status="False", reason="HelmApplyFailed"}) == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`The Helm release of QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} fails to apply`}}
+            description: {{`The spec change is not applied; the Progressing condition carries Helm's error.`}}
+        - alert: QdrantClusterVersionSkipBlocked
+          expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="Progressing", status="False", reason="VersionSkipBlocked"}) == 1
+          labels:
+            severity: info
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} holds back a version change that skips minor versions`}}
+            description: {{`Step one minor version at a time, or annotate the cluster qdrant.io/allow-version-skip=true.`}}
+        - alert: QdrantClusterScaleDownUnsafe
+          expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="ScaleDownUnsafe", status="True"}) == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`A scale-down of QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} stranded shard replicas`}}
+            description: {{`The removed pods held shard replicas the remaining pods lack; the condition message names them. Their volumes are kept, so scaling back to the previous replica count brings them back. Move the shards or set scaling.drainOnScaleDown before scaling down again.`}}
+        - alert: QdrantClusterDeadPeers
+          expr: max by (namespace, name, reason) (qdrant_operator_cluster_condition{type="DeadPeers", status="True"}) == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has dead peers ({{ $labels.reason }})`}}
+            description: {{`A peer no pod answers for is still a cluster member. ShardsLost means its replicas have no healthy copy.`}}
+    - name: qdrant-operator.operations
+      rules:
+        - alert: QdrantOperationFailed
+          expr: sum by (kind) (increase(qdrant_operator_operations_total{outcome="failed"}[1h])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`A {{ $labels.kind }} failed in the last hour`}}
+            description: {{`kubectl get {{ $labels.kind | toLower }}s -A shows which one; its status.error holds the reason.`}}
+        - alert: QdrantResourceWaiting
+          expr: max by (kind, namespace, name) (qdrant_operator_resource_waiting) == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`"{{ $labels.kind }} {{ $labels.namespace }}/{{ $labels.name }} has been waiting for 30 minutes"`}}
+            description: {{`It depends on a cluster, source or secret that is missing, not ready or unreachable. kubectl describe {{ $labels.kind | toLower }} -n {{ $labels.namespace }} {{ $labels.name }} shows a Waiting event that names it.`}}
+        - alert: QdrantBackupScheduleStale
+          expr: time() - qdrant_operator_schedule_last_completed_backup_timestamp_seconds > {{ mul $rule.backupMaxAgeHours 3600 }}
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`QdrantBackupSchedule {{ $labels.namespace }}/{{ $labels.name }} has no completed backup for {{ $value | humanizeDuration }}`}}
+            description: {{`kubectl get qdrantbackups -n {{ $labels.namespace }} -l qdrant.io/schedule={{ $labels.name }}`}}
+    - name: qdrant-operator.operator
+      rules:
+        - alert: QdrantOperatorReconcileErrors
+          expr: sum by (kind) (rate(qdrant_operator_reconcile_errors_total[15m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{`The operator keeps failing to reconcile {{ $labels.kind }} resources`}}
+            description: {{`The operator log names the resource and the error.`}}
+        - alert: QdrantOperatorDown
+          expr: absent(up{job="{{ $job }}", namespace="{{ .Release.Namespace }}"} == 1)
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: No qdrant-operator target is up
+            description: {{ printf "Prometheus has no healthy scrape of job %s in %s: the operator is down or not scraped. Nothing reconciles, backs up or recovers peers while it is down." $job .Release.Namespace | quote }}
+{{- end }}

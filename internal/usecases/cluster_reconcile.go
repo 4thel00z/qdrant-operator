@@ -189,16 +189,29 @@ func (r ReconcileCluster) drain(ctx context.Context, spec domain.ClusterSpec, no
 }
 
 func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpec, node domain.QdrantNode, current domain.ClusterStatus) (domain.ClusterStatus, error) {
-	topology, err := r.Qdrant.ClusterTopology(ctx, node)
-	var survey []domain.CollectionShards
-	if err == nil {
-		survey, err = SurveyCollections(ctx, r.Qdrant, node)
-	}
+	stranded, err := strandedShards(ctx, r.Qdrant, spec, node)
 	if errors.Is(err, ports.ErrUnreachable) {
 		return current, nil
 	}
 	if err != nil {
 		return current, fmt.Errorf("survey shards before scale-down: %w", err)
+	}
+	if len(stranded) == 0 {
+		return current, nil
+	}
+	message := "scale-down strands shard replicas: " + joinLimited(stranded, 10)
+	return withProgress(r.Clock, current, "ScaleDownUnsafe", true, "ShardsOnRemovedPeers", message), nil
+}
+
+// strandedShards lists the shard replicas on peers at or beyond the replica count that have no other home.
+func strandedShards(ctx context.Context, qdrant ports.Qdrant, spec domain.ClusterSpec, node domain.QdrantNode) ([]string, error) {
+	topology, err := qdrant.ClusterTopology(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	survey, err := SurveyCollections(ctx, qdrant, node)
+	if err != nil {
+		return nil, err
 	}
 	plan := domain.PlanEvacuation(
 		survey,
@@ -215,9 +228,5 @@ func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpe
 	for _, loss := range plan.Lost {
 		stranded = append(stranded, loss.Describe())
 	}
-	if len(stranded) == 0 {
-		return current, nil
-	}
-	message := "scale-down strands shard replicas: " + joinLimited(stranded, 10)
-	return withProgress(r.Clock, current, "ScaleDownUnsafe", true, "ShardsOnRemovedPeers", message), nil
+	return stranded, nil
 }

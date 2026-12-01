@@ -28,7 +28,7 @@ func (r *RestoreReconciler) SetupWithManager(manager ctrl.Manager, concurrency i
 		Named("qdrantrestore").
 		For(&qdrantv1alpha1.QdrantRestore{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
-		Complete(r)
+		Complete(TrackWaiting{Reconciler: r, Kind: domain.Restores, Metrics: r.Metrics})
 }
 
 func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
@@ -57,7 +57,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 		return ctrl.Result{}, ctx.Err()
 	}
 	if usecases.Retryable(err) {
-		return RetryAfter(ctx, err, r.Timing.Retry)
+		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if err != nil {
 		return r.fail(ctx, object, started, err)

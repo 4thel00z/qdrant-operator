@@ -111,7 +111,7 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 	if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(result)); err != nil {
 		return ctrl.Result{}, err
 	}
-	r.Metrics.SetClusterPhase(spec.Namespace, spec.Name, result.Phase)
+	r.Metrics.SetClusterStatus(spec.Namespace, spec.Name, result)
 	log.FromContext(ctx).Info(fmt.Sprintf("Helm release %s reconciled; phase %s", spec.ReleaseName(), result.Phase))
 	return Every(r.observeInterval(result.Phase))
 }
@@ -124,11 +124,13 @@ func (r *ClusterReconciler) observeInterval(phase domain.ClusterPhase) time.Dura
 }
 
 func (r *ClusterReconciler) writeAndRetry(ctx context.Context, object *qdrantv1alpha1.QdrantCluster, status *domain.ClusterStatus, cause error, delay time.Duration) (ctrl.Result, error) {
-	if status != nil {
-		if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(*status)); err != nil {
-			return ctrl.Result{}, err
-		}
+	if status == nil {
+		return RetryAfter(ctx, cause, delay)
 	}
+	if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(*status)); err != nil {
+		return ctrl.Result{}, err
+	}
+	r.Metrics.SetClusterStatus(object.Namespace, object.Name, *status)
 	return RetryAfter(ctx, cause, delay)
 }
 
@@ -141,7 +143,11 @@ func (r *ClusterReconciler) observe(ctx context.Context, key types.NamespacedNam
 	if err != nil {
 		return r.failed(ctx, err)
 	}
-	r.Metrics.SetClusterPhase(spec.Namespace, spec.Name, result.Phase)
+	result, err = usecases.CheckStrandedShards{Qdrant: r.Qdrant, Kubernetes: r.Kubernetes, Clock: r.Clock}.Execute(ctx, spec, result)
+	if err != nil {
+		return r.failed(ctx, err)
+	}
+	r.Metrics.SetClusterStatus(spec.Namespace, spec.Name, result)
 	result, peerErr := r.recoverPeers(ctx, key, spec, result, memory, now)
 	if Interrupted(ctx) {
 		return ctrl.Result{}, ctx.Err()

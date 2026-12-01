@@ -15,5 +15,6 @@ spec:
       {{- include "qdrant-operator.selectorLabels" . | nindent 6 }}
   endpoints:
     - port: metrics
+      honorLabels: true
       interval: {{ .Values.metrics.serviceMonitor.interval }}
 {{- end }}

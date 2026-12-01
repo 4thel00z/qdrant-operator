@@ -26,7 +26,7 @@ const (
 var (
 	ErrClusterNotFound = errors.New("QdrantCluster not found")
 	ErrSourceNotReady  = errors.New("QdrantBackup has not completed yet")
-	ErrClusterNotReady = errors.New("QdrantCluster does not answer /readyz yet")
+	ErrClusterNotReady = errors.New("QdrantCluster does not answer /readyz")
 )
 
 // Retryable reports whether an error is one a controller should requeue rather than mark as failed.

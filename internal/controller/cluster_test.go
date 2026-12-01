@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -113,6 +114,10 @@ func TestClusterControllerRetriesAFailedApplyAfterTheRetryDelay(t *testing.T) {
 	eventually(t, func() (bool, string) {
 		object := clusterFetch(t, w, "db")
 		return clusterApplyFailed(object), fmt.Sprintf("status %+v", object.Status)
+	})
+	eventually(t, func() (bool, string) {
+		exported := testutil.ToFloat64(w.Deps.Metrics.ClusterCondition.WithLabelValues(w.Namespace, "db", "Progressing", "False", "HelmApplyFailed"))
+		return exported == 1, fmt.Sprintf("HelmApplyFailed condition series %v", exported)
 	})
 	eventually(t, func() (bool, string) {
 		attempts := helm.attempts.Load()

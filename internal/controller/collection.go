@@ -29,7 +29,7 @@ func (r *CollectionReconciler) SetupWithManager(manager ctrl.Manager, concurrenc
 		Named("qdrantcollection").
 		For(&qdrantv1alpha1.QdrantCollection{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
-		Complete(r)
+		Complete(TrackWaiting{Reconciler: r, Kind: domain.Collections, Metrics: r.Metrics})
 }
 
 func (r *CollectionReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
@@ -56,7 +56,7 @@ func (r *CollectionReconciler) Reconcile(ctx context.Context, request ctrl.Reque
 		return ctrl.Result{}, ctx.Err()
 	}
 	if usecases.Retryable(err) {
-		return RetryAfter(ctx, err, r.Timing.Retry)
+		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if err != nil {
 		return r.fail(ctx, object, current, err)

@@ -50,7 +50,8 @@ type Qdrant interface {
 
 	CollectionInfo(ctx context.Context, node domain.QdrantNode, collection string) (domain.JSON, error)
 
-	Ready(ctx context.Context, node domain.QdrantNode) bool
+	// Ready returns nil when the node answers /readyz with 200, otherwise why it does not.
+	Ready(ctx context.Context, node domain.QdrantNode) error
 
 	CollectionExists(ctx context.Context, node domain.QdrantNode, collection string) (bool, error)
 

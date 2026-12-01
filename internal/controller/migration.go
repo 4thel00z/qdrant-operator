@@ -42,7 +42,7 @@ func (r *MigrationReconciler) SetupWithManager(manager ctrl.Manager, concurrency
 		Named("qdrantmigration").
 		For(&qdrantv1alpha1.QdrantMigration{}, builder.WithPredicates(changed)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
-		Complete(r)
+		Complete(TrackWaiting{Reconciler: r, Kind: domain.Migrations, Metrics: r.Metrics})
 }
 
 func (r *MigrationReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
@@ -93,10 +93,10 @@ func (r *MigrationReconciler) run(ctx context.Context, key types.NamespacedName,
 		return ctrl.Result{}, ctx.Err()
 	}
 	if usecases.Retryable(err) {
-		return RetryAfter(ctx, err, r.Timing.Retry)
+		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if errors.Is(err, ports.ErrUnreachable) || errors.Is(err, context.DeadlineExceeded) {
-		return RetryAfter(ctx, err, r.unreachableDelay(r.nextAttempt(key)))
+		return r.WaitFor(ctx, object, err, r.unreachableDelay(r.nextAttempt(key)))
 	}
 	if err != nil {
 		return r.fail(ctx, key, object, current, started, err)

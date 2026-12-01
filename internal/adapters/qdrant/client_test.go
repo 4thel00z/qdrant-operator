@@ -17,6 +17,7 @@ import (
 	"github.com/4thel00z/qdrant-operator/internal/domain"
 	"github.com/4thel00z/qdrant-operator/internal/ports"
 	"github.com/4thel00z/qdrant-operator/internal/settings"
+	"strings"
 )
 
 const apiKey = "s3cret"
@@ -293,16 +294,14 @@ func TestCollectionInfoKeepsLargeNumbers(t *testing.T) {
 
 func TestReady(t *testing.T) {
 	f := newFixture(t, reply{status: http.StatusOK, body: "all shards are ready"}, reply{status: http.StatusServiceUnavailable, body: "some shards are not ready"})
-	if !f.client.Ready(context.Background(), f.node) {
-		t.Fatal("want ready")
-	}
-	if f.client.Ready(context.Background(), f.node) {
-		t.Fatal("want not ready on 503")
+	must(t, f.client.Ready(context.Background(), f.node))
+	if err := f.client.Ready(context.Background(), f.node); err == nil || !strings.Contains(err.Error(), "some shards are not ready") {
+		t.Fatalf("want the reply of a 503 in the error, got %v", err)
 	}
 	f.expect(0, "GET", "/readyz", "", "")
 	f.server.Close()
-	if f.client.Ready(context.Background(), f.node) {
-		t.Fatal("want not ready when unreachable")
+	if err := f.client.Ready(context.Background(), f.node); !errors.Is(err, ports.ErrUnreachable) {
+		t.Fatalf("want unreachable, got %v", err)
 	}
 }
 

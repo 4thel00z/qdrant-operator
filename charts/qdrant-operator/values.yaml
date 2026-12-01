@@ -36,3 +36,16 @@ metrics:
     enabled: false
     interval: 30s
     labels: {}
+
+# PrometheusRule with alerts on cluster health, failed operations, stale backup schedules and the
+# operator itself. Needs metrics.enabled and the prometheus-operator CRDs.
+prometheusRule:
+  enabled: false
+  # Labels your Prometheus selects rules by, e.g. release: kube-prometheus-stack.
+  labels: {}
+  # How long a cluster may stay Pending or Upgrading before QdrantClusterNotSettled fires.
+  settleTimeout: 30m
+  # QdrantBackupScheduleStale fires when a schedule's last completed backup is older than this.
+  backupMaxAgeHours: 26
+  # The job label Prometheus gives the operator's metrics target; defaults to the metrics Service name.
+  operatorJob: ""

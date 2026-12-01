@@ -145,3 +145,23 @@ func TestRestorePercentageRoundsHalfToEven(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleLastCompletedIsTheNewestCompletedBackup(t *testing.T) {
+	early := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	late := early.Add(24 * time.Hour)
+	status := domain.BackupScheduleStatus{
+		LastBackupTime:   late.Add(time.Hour),
+		LastBackupStatus: domain.BackupFailed,
+		RecentBackups: []domain.BackupRecord{
+			{Name: "a", Phase: domain.BackupCompleted, CompletionTime: early},
+			{Name: "b", Phase: domain.BackupCompleted, CompletionTime: late},
+			{Name: "c", Phase: domain.BackupFailed, CompletionTime: late.Add(time.Hour)},
+		},
+	}
+	if got := status.LastCompleted(); !got.Equal(late) {
+		t.Errorf("last completed %s", got)
+	}
+	if got := (domain.BackupScheduleStatus{}).LastCompleted(); !got.IsZero() {
+		t.Errorf("no backups: %s", got)
+	}
+}

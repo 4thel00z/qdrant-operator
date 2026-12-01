@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,15 +30,19 @@ func (r *ScheduleReconciler) SetupWithManager(manager ctrl.Manager, concurrency 
 		Named("qdrantbackupschedule").
 		For(&qdrantv1alpha1.QdrantBackupSchedule{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
-		Complete(r)
+		Complete(TrackWaiting{Reconciler: r, Kind: domain.Schedules, Metrics: r.Metrics})
 }
 
 func (r *ScheduleReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	object := &qdrantv1alpha1.QdrantBackupSchedule{}
 	if err := r.Live.Get(ctx, request.NamespacedName, object); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Metrics.ForgetSchedule(request.Namespace, request.Name)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !object.DeletionTimestamp.IsZero() {
+		r.Metrics.ForgetSchedule(request.Namespace, request.Name)
 		return ctrl.Result{}, nil
 	}
 	spec, err := translate.ScheduleSpecFromAPI(object.Name, object.Namespace, object.Spec)
@@ -62,11 +67,12 @@ func (r *ScheduleReconciler) Reconcile(ctx context.Context, request ctrl.Request
 		return ctrl.Result{}, ctx.Err()
 	}
 	if usecases.Retryable(err) {
-		return RetryAfter(ctx, err, r.Timing.Retry)
+		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if err != nil {
 		return r.fail(ctx, err)
 	}
+	r.Metrics.SetScheduleStatus(object.Namespace, object.Name, result)
 	if result.ActiveBackup != "" && result.ActiveBackup != current.ActiveBackup {
 		log.FromContext(ctx).Info(fmt.Sprintf("Scheduled backup %s created", result.ActiveBackup))
 	}

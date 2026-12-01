@@ -76,8 +76,8 @@ func (m ExecuteMigration) Execute(ctx context.Context, spec domain.MigrationSpec
 		return domain.MigrationStatus{}, err
 	}
 	target := connection.Service
-	if !m.Qdrant.Ready(ctx, target) {
-		return domain.MigrationStatus{}, fmt.Errorf("QdrantCluster %s: %w", spec.TargetClusterRef.Name, ErrClusterNotReady)
+	if err := m.Qdrant.Ready(ctx, target); err != nil {
+		return domain.MigrationStatus{}, fmt.Errorf("QdrantCluster %s: %w: %w", spec.TargetClusterRef.Name, ErrClusterNotReady, err)
 	}
 
 	available, err := m.Qdrant.ListCollections(ctx, source)
