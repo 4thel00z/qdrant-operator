@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/4thel00z/qdrant-operator/compare/v0.8.0...v0.8.1) (2026-12-01)
+
+
+### Documentation
+
+* use Qdrant v1.20.2 in the examples ([7bc8f73](https://github.com/4thel00z/qdrant-operator/commit/7bc8f738e2f00090e9e71d97c06af8170b9cafcc))
+
 ## [0.8.0](https://github.com/4thel00z/qdrant-operator/compare/v0.7.1...v0.8.0) (2026-11-28)
 
 
