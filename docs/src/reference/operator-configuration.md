@@ -157,7 +157,7 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 | `QdrantClusterReplicasNotReady` | warning | `Ready=False` for 15 minutes |
 | `QdrantClusterHelmApplyFailing` | warning | `Progressing=False` with `HelmApplyFailed` for 15 minutes |
 | `QdrantClusterVersionSkipBlocked` | info | A version change is held back because it skips minor versions |
-| `QdrantClusterScaleDownUnsafe` | warning | A scale-down would remove pods holding shard replicas, for 5 minutes |
+| `QdrantClusterScaleDownUnsafe` | warning | A scale-down without `drainOnScaleDown` removed pods holding shard replicas, for 5 minutes; clears once no replica is on a peer beyond the replica count |
 | `QdrantClusterDeadPeers` | warning | `DeadPeers=True` for 30 minutes; the `reason` label tells `ShardsLost` from `RestoringReplicas` |
 | `QdrantOperationFailed` | warning | A backup, restore or migration failed in the last hour |
 | `QdrantResourceWaiting` | warning | A resource waits for a missing, unready or unreachable dependency for 30 minutes |

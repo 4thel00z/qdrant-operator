@@ -60,8 +60,8 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: {{`Scaling down QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} strands shard replicas`}}
-            description: {{`Pods being removed hold shard replicas. Set scaling.drainOnScaleDown or move the shards first.`}}
+            summary: {{`A scale-down of QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} stranded shard replicas`}}
+            description: {{`The removed pods held shard replicas the remaining pods lack; the condition message names them. Their volumes are kept, so scaling back to the previous replica count brings them back. Move the shards or set scaling.drainOnScaleDown before scaling down again.`}}
         - alert: QdrantClusterDeadPeers
           expr: max by (namespace, name, reason) (qdrant_operator_cluster_condition{type="DeadPeers", status="True"}) == 1
           for: 30m
