@@ -30,8 +30,8 @@ func (r ReconcileCollection) Execute(ctx context.Context, spec domain.Collection
 		return domain.CollectionStatus{}, err
 	}
 	node := connection.Service
-	if !r.Qdrant.Ready(ctx, node) {
-		return domain.CollectionStatus{}, fmt.Errorf("QdrantCluster %s: %w", spec.ClusterRef.Name, ErrClusterNotReady)
+	if err := r.Qdrant.Ready(ctx, node); err != nil {
+		return domain.CollectionStatus{}, fmt.Errorf("QdrantCluster %s: %w: %w", spec.ClusterRef.Name, ErrClusterNotReady, err)
 	}
 
 	name := spec.CollectionName

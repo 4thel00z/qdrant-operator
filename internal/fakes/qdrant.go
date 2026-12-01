@@ -105,6 +105,8 @@ type Qdrant struct {
 	RestoreBodies           map[string]domain.JSON
 	YellowPolls             map[string]int
 	InfoCalls               int
+	// Unready is what Ready returns; nil means every node answers /readyz.
+	Unready error
 }
 
 var _ ports.Qdrant = (*Qdrant)(nil)
@@ -379,8 +381,8 @@ func (q *Qdrant) CollectionInfo(_ context.Context, node domain.QdrantNode, colle
 	return yellow, nil
 }
 
-func (q *Qdrant) Ready(_ context.Context, _ domain.QdrantNode) bool {
-	return true
+func (q *Qdrant) Ready(_ context.Context, _ domain.QdrantNode) error {
+	return q.Unready
 }
 
 func (q *Qdrant) CollectionExists(_ context.Context, node domain.QdrantNode, collection string) (bool, error) {

@@ -209,6 +209,20 @@ func TestReconcileCollectionWaitsForTheCluster(t *testing.T) {
 	}
 }
 
+func TestReconcileCollectionNamesWhyTheClusterDoesNotAnswer(t *testing.T) {
+	f := newCollectionFixture()
+	f.qdrant.Unready = errors.New("tls: failed to verify certificate: x509: certificate has expired")
+
+	_, err := f.reconcile().Execute(context.Background(), collectionSpec(t, "docs", nil), 1, collectionPending())
+
+	if !errors.Is(err, usecases.ErrClusterNotReady) || !usecases.Retryable(err) {
+		t.Fatalf("want retryable ErrClusterNotReady, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "certificate has expired") {
+		t.Fatalf("want the cause in the error, got %v", err)
+	}
+}
+
 func TestDeleteCollectionHonoursDeletionPolicy(t *testing.T) {
 	f := newCollectionFixture()
 	f.qdrant.AddCollection(collectionNodeURL(0, "db"), "docs", 0, nil)

@@ -202,15 +202,19 @@ func (c *Client) slow(node domain.QdrantNode, method string, path string) reques
 	return request{node: node, timeout: c.snapshotTimeout, method: method, path: path}
 }
 
-func (c *Client) Ready(ctx context.Context, node domain.QdrantNode) bool {
+// Ready returns nil when the node answers /readyz with 200, otherwise why it does not.
+func (c *Client) Ready(ctx context.Context, node domain.QdrantNode) error {
 	r := request{node: node, timeout: readyTimeout, method: http.MethodGet, path: "/readyz"}
 	response, cancel, err := send(ctx, r)
 	if err != nil {
-		return false
+		return err
 	}
 	defer cancel()
 	defer response.Body.Close()
-	return response.StatusCode == http.StatusOK
+	if response.StatusCode != http.StatusOK {
+		return failed(r, replyError(response))
+	}
+	return nil
 }
 
 type cancelOnClose struct {
