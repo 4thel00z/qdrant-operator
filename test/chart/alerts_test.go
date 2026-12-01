@@ -11,6 +11,7 @@ import (
 
 	"github.com/4thel00z/qdrant-operator/internal/controller"
 	"github.com/4thel00z/qdrant-operator/internal/domain"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 var operatorSeries = regexp.MustCompile(`qdrant_operator_[a-z_]+`)
@@ -131,5 +132,18 @@ func TestAlertThresholdsFollowTheValues(t *testing.T) {
 	}
 	if !strings.Contains(tuned["QdrantOperatorDown"], `job="operator"`) {
 		t.Fatalf("tuned operator job: %s", tuned["QdrantOperatorDown"])
+	}
+}
+
+// The operator's series carry the resource's namespace; without honorLabels the scrape renames it to exported_namespace.
+func TestServiceMonitorKeepsTheResourceNamespaceLabel(t *testing.T) {
+	monitor := only(t, mustRender(t, "metrics.serviceMonitor.enabled=true"), "ServiceMonitor")
+	endpoints, _, err := unstructured.NestedSlice(monitor.Object, "spec", "endpoints")
+	if err != nil || len(endpoints) != 1 {
+		t.Fatalf("endpoints: %v %v", endpoints, err)
+	}
+	endpoint, _ := endpoints[0].(map[string]any)
+	if endpoint["honorLabels"] != true {
+		t.Fatalf("want honorLabels true, got %v", endpoint)
 	}
 }

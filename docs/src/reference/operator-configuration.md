@@ -169,6 +169,10 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 name (`<release>-metrics`) when the ServiceMonitor scrapes it; set `prometheusRule.operatorJob` if
 your scrape config names it differently.
 
+The resource series carry the resource's `namespace` label. The chart's ServiceMonitor sets
+`honorLabels: true` so the scrape keeps it; a scrape config of your own needs `honor_labels: true`,
+or Prometheus renames it to `exported_namespace` and the alerts name the operator's namespace.
+
 A schedule that has never completed a backup, or is suspended, has no timestamp series, so
 `QdrantBackupScheduleStale` does not fire for it; failed backups raise `QdrantOperationFailed`.
 `backupMaxAgeHours` applies to every schedule: with the default of 26, a weekly schedule alerts
