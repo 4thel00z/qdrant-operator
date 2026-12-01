@@ -11,6 +11,8 @@ the qdrant chart, named `qdrant-<name>`.
 | `replicas` | `1` | StatefulSet replicas. More than one requires `cluster.enabled` |
 | `image.repository` | `docker.io/qdrant/qdrant` | The tag always follows `version` |
 | `image.pullPolicy` | `IfNotPresent` | `Always`, `IfNotPresent` or `Never` |
+| `image.pullSecrets` | | `[{name}]`, Secrets for a private registry |
+| `image.unprivileged` | `false` | Qdrant's `-unprivileged` image, without the root init container; needed under the restricted Pod Security Standard |
 | `resources.requests`, `resources.limits` | `{}` | `cpu` and `memory` |
 | `persistence.size` | `10Gi` | Can grow, not shrink |
 | `persistence.storageClassName` | cluster default | Immutable |
@@ -42,6 +44,13 @@ the qdrant chart, named `qdrant-<name>`.
 | `topologySpread.hostname.enabled` | `true` | Generated only when `replicas > 1`; also `maxSkew` (`1`) and `whenUnsatisfiable` (`ScheduleAnyway`) |
 | `topologySpread.zone.enabled` | `false` | Same sub-fields as `hostname` |
 | `topologySpread.constraints` | | Replaces the generated constraints; `labelSelector` defaults to the cluster's pods; `[]` disables |
+| `podSecurityContext` | chart default (`fsGroup: 3000`) | Merged over the chart default |
+| `containerSecurityContext` | chart default (user 1000, read-only root filesystem) | Merged over the chart default |
+| `priorityClassName` | | |
+| `env` | | Extra variables for the Qdrant container; `value` or `valueFrom` |
+| `serviceAccount.annotations` | | On the ServiceAccount `qdrant-<name>` the chart creates |
+| `sidecarContainers` | | Containers next to Qdrant in every pod |
+| `additionalVolumes`, `additionalVolumeMounts` | | Pod volumes and their mounts in the Qdrant container |
 | `minReadySeconds` | `0` | Wait after a pod is Ready before the rolling update continues |
 | `rollout.strategy` | `ShardHealth` | `ShardHealth`: the operator restarts one pod at a time and only while every shard replica is Active; `Readiness`: plain StatefulSet RollingUpdate |
 | `scaling.drainOnScaleDown` | `false` | Move shards off pods before removing them |

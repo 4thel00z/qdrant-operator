@@ -54,8 +54,62 @@ func (r Resources) HelmValues() JSON {
 }
 
 type ImageSpec struct {
-	Repository string
-	PullPolicy string
+	Repository   string
+	PullPolicy   string
+	PullSecrets  []string
+	Unprivileged bool
+}
+
+func (i ImageSpec) HelmValues() JSON {
+	values := JSON{"repository": i.Repository, "pullPolicy": i.PullPolicy}
+	if i.Unprivileged {
+		values["useUnprivilegedImage"] = true
+	}
+	return values
+}
+
+// PodSettingsSpec holds pod fields the chart takes as they are. Each one is left out of the values
+// while unset, so the chart default applies and the values digest of existing clusters stays the same.
+type PodSettingsSpec struct {
+	Env                       []JSON
+	PriorityClassName         string
+	ServiceAccountAnnotations map[string]string
+	PodSecurityContext        JSON
+	ContainerSecurityContext  JSON
+	SidecarContainers         []JSON
+	AdditionalVolumes         []JSON
+	AdditionalVolumeMounts    []JSON
+}
+
+func (p PodSettingsSpec) HelmValues() JSON {
+	values := JSON{}
+	if len(p.Env) > 0 {
+		values["env"] = jsonListToAny(p.Env)
+	}
+	if p.PriorityClassName != "" {
+		values["priorityClassName"] = p.PriorityClassName
+	}
+	if len(p.ServiceAccountAnnotations) > 0 {
+		values["serviceAccount"] = JSON{"annotations": stringMapToAny(p.ServiceAccountAnnotations)}
+	}
+	if len(p.PodSecurityContext) > 0 {
+		values["podSecurityContext"] = maps.Clone(p.PodSecurityContext)
+	}
+	if len(p.ContainerSecurityContext) > 0 {
+		values["containerSecurityContext"] = maps.Clone(p.ContainerSecurityContext)
+	}
+	if len(p.SidecarContainers) > 0 {
+		values["sidecarContainers"] = jsonListToAny(p.SidecarContainers)
+	}
+	return values
+}
+
+func pullSecretValues(names []string) []any {
+	secrets := make([]any, 0, len(names))
+	for _, name := range names {
+		secrets = append(secrets, JSON{"name": name})
+	}
+	return secrets
 }
 
 type PersistenceSpec struct {
@@ -274,6 +328,7 @@ type ClusterSpec struct {
 	Scaling             ScalingSpec
 	Rollout             RolloutStrategy
 	MinReadySeconds     int
+	Pod                 PodSettingsSpec
 	Config              JSON
 }
 
@@ -424,7 +479,7 @@ func (c ClusterSpec) HelmValues() JSON {
 	)
 	values := JSON{
 		"replicaCount":              c.Replicas,
-		"image":                     JSON{"repository": c.Image.Repository, "pullPolicy": c.Image.PullPolicy},
+		"image":                     c.Image.HelmValues(),
 		"resources":                 c.Resources.HelmValues(),
 		"persistence":               c.Persistence.HelmValues(),
 		"snapshotPersistence":       c.SnapshotPersistence.HelmValues(),
@@ -442,7 +497,11 @@ func (c ClusterSpec) HelmValues() JSON {
 		"minReadySeconds":           c.MinReadySeconds,
 		"config":                    config,
 	}
-	maps.Copy(values, c.TLSVolumes())
+	maps.Copy(values, c.Pod.HelmValues())
+	maps.Copy(values, c.Volumes())
+	if len(c.Image.PullSecrets) > 0 {
+		values["imagePullSecrets"] = pullSecretValues(c.Image.PullSecrets)
+	}
 	return values
 }
 
@@ -458,14 +517,24 @@ func (c ClusterSpec) TLSConfig() JSON {
 	return JSON{"tls": files}
 }
 
-func (c ClusterSpec) TLSVolumes() JSON {
-	if !c.TLS.Enabled || c.TLS.SecretName == "" {
-		return JSON{}
+// Volumes are the TLS volume, when TLS uses a Secret, followed by the additional volumes of the spec.
+func (c ClusterSpec) Volumes() JSON {
+	volumes := []any{}
+	mounts := []any{}
+	if c.TLS.Enabled && c.TLS.SecretName != "" {
+		volumes = append(volumes, JSON{"name": "tls", "secret": JSON{"secretName": c.TLS.SecretName}})
+		mounts = append(mounts, JSON{"name": "tls", "mountPath": TLSMountPath, "readOnly": true})
 	}
-	return JSON{
-		"additionalVolumes":      []any{JSON{"name": "tls", "secret": JSON{"secretName": c.TLS.SecretName}}},
-		"additionalVolumeMounts": []any{JSON{"name": "tls", "mountPath": TLSMountPath, "readOnly": true}},
+	volumes = append(volumes, jsonListToAny(c.Pod.AdditionalVolumes)...)
+	mounts = append(mounts, jsonListToAny(c.Pod.AdditionalVolumeMounts)...)
+	values := JSON{}
+	if len(volumes) > 0 {
+		values["additionalVolumes"] = volumes
 	}
+	if len(mounts) > 0 {
+		values["additionalVolumeMounts"] = mounts
+	}
+	return values
 }
 
 func stringMapToAny(values map[string]string) JSON {

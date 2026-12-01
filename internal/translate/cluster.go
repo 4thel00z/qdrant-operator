@@ -60,7 +60,80 @@ func ClusterSpecFromAPI(name string, namespace string, spec qdrantv1alpha1.Qdran
 	if err := applyTopologySpread(&cluster.TopologySpread, spec.TopologySpread); err != nil {
 		return domain.ClusterSpec{}, err
 	}
+	pod, err := PodSettingsFromAPI(spec)
+	if err != nil {
+		return domain.ClusterSpec{}, err
+	}
+	cluster.Pod = pod
 	return cluster, nil
+}
+
+// PodSettingsFromAPI turns the pod fields the chart takes as they are into JSON values.
+func PodSettingsFromAPI(spec qdrantv1alpha1.QdrantClusterSpec) (domain.PodSettingsSpec, error) {
+	pod := domain.PodSettingsSpec{PriorityClassName: spec.PriorityClassName}
+	if spec.ServiceAccount != nil {
+		pod.ServiceAccountAnnotations = spec.ServiceAccount.Annotations
+	}
+	var err error
+	if pod.Env, err = encodeList(spec.Env); err != nil {
+		return pod, fmt.Errorf("env: %w", err)
+	}
+	if pod.PodSecurityContext, err = encodeObject(spec.PodSecurityContext); err != nil {
+		return pod, fmt.Errorf("podSecurityContext: %w", err)
+	}
+	if pod.ContainerSecurityContext, err = encodeObject(spec.ContainerSecurityContext); err != nil {
+		return pod, fmt.Errorf("containerSecurityContext: %w", err)
+	}
+	if pod.SidecarContainers, err = objectsFromAPI(spec.SidecarContainers); err != nil {
+		return pod, fmt.Errorf("sidecarContainers: %w", err)
+	}
+	if pod.AdditionalVolumes, err = objectsFromAPI(spec.AdditionalVolumes); err != nil {
+		return pod, fmt.Errorf("additionalVolumes: %w", err)
+	}
+	if pod.AdditionalVolumeMounts, err = encodeList(spec.AdditionalVolumeMounts); err != nil {
+		return pod, fmt.Errorf("additionalVolumeMounts: %w", err)
+	}
+	return pod, nil
+}
+
+// encodeObject turns a typed API value into a JSON object through its JSON encoding; nil gives an empty object.
+func encodeObject(value any) (domain.JSON, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	object := domain.JSON{}
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return nil, err
+	}
+	if object == nil {
+		return domain.JSON{}, nil
+	}
+	return object, nil
+}
+
+func encodeList[T any](values []T) ([]domain.JSON, error) {
+	objects := make([]domain.JSON, 0, len(values))
+	for _, value := range values {
+		object, err := encodeObject(value)
+		if err != nil {
+			return nil, err
+		}
+		objects = append(objects, object)
+	}
+	return objects, nil
+}
+
+func objectsFromAPI(values []apiextensionsv1.JSON) ([]domain.JSON, error) {
+	objects := make([]domain.JSON, 0, len(values))
+	for _, value := range values {
+		object, err := ObjectFromAPI(&value)
+		if err != nil {
+			return nil, err
+		}
+		objects = append(objects, object)
+	}
+	return objects, nil
 }
 
 // ObjectFromAPI decodes a free-form JSON object; unset gives an empty object.
@@ -110,6 +183,10 @@ func applyImage(image *domain.ImageSpec, spec *qdrantv1alpha1.ClusterImage) {
 	}
 	image.Repository = stringOr(spec.Repository, image.Repository)
 	image.PullPolicy = stringOr(spec.PullPolicy, image.PullPolicy)
+	image.Unprivileged = spec.Unprivileged
+	for _, secret := range spec.PullSecrets {
+		image.PullSecrets = append(image.PullSecrets, secret.Name)
+	}
 }
 
 func applyResources(resources *domain.Resources, spec *qdrantv1alpha1.ClusterResources) {
