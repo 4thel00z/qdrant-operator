@@ -1,5 +1,6 @@
-{{- if and .Values.metrics.enabled .Values.prometheusRule.enabled }}
-{{- $job := .Values.prometheusRule.operatorJob | default (printf "%s-metrics" (include "qdrant-operator.fullname" .)) }}
+{{- $rule := .Values.prometheusRule | default dict }}
+{{- if and .Values.metrics.enabled $rule.enabled }}
+{{- $job := $rule.operatorJob | default (printf "%s-metrics" (include "qdrant-operator.fullname" .)) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -7,7 +8,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "qdrant-operator.labels" . | nindent 4 }}
-    {{- with .Values.prometheusRule.labels }}
+    {{- with $rule.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
@@ -24,7 +25,7 @@ spec:
             description: {{`kubectl describe qc -n {{ $labels.namespace }} {{ $labels.name }} shows the error in the conditions and events.`}}
         - alert: QdrantClusterNotSettled
           expr: max by (namespace, name, phase) (qdrant_operator_cluster_phase{phase=~"Pending|Upgrading"}) == 1
-          for: {{ .Values.prometheusRule.settleTimeout }}
+          for: {{ $rule.settleTimeout }}
           labels:
             severity: warning
           annotations:
@@ -79,7 +80,7 @@ spec:
             summary: {{`A {{ $labels.kind }} failed in the last hour`}}
             description: {{`kubectl get {{ $labels.kind | toLower }}s -A shows which one; its status.error holds the reason.`}}
         - alert: QdrantBackupScheduleStale
-          expr: time() - qdrant_operator_schedule_last_completed_backup_timestamp_seconds > {{ mul .Values.prometheusRule.backupMaxAgeHours 3600 }}
+          expr: time() - qdrant_operator_schedule_last_completed_backup_timestamp_seconds > {{ mul $rule.backupMaxAgeHours 3600 }}
           labels:
             severity: warning
           annotations:

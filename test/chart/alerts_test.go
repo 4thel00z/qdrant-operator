@@ -81,6 +81,13 @@ func TestPrometheusRuleIsOffByDefault(t *testing.T) {
 	}
 }
 
+// helm upgrade --reuse-values keeps the values of a release made before prometheusRule existed.
+func TestValuesWithoutPrometheusRuleStillRender(t *testing.T) {
+	if found := ofKind(mustRender(t, "prometheusRule=null"), "PrometheusRule"); len(found) != 0 {
+		t.Fatalf("want no PrometheusRule, got %d", len(found))
+	}
+}
+
 func TestPrometheusRuleCarriesTheSelectorLabels(t *testing.T) {
 	rule := only(t, mustRender(t, "prometheusRule.enabled=true", "prometheusRule.labels.release=kube-prometheus-stack"), "PrometheusRule")
 	if rule.GetNamespace() != releaseNamespace {
