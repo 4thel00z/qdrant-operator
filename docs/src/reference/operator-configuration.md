@@ -21,6 +21,8 @@
 | `metrics.enabled` | `true` | Prometheus endpoint, plus a `-metrics` Service |
 | `metrics.port` | `9090` | |
 | `metrics.serviceMonitor.enabled`, `.interval`, `.labels` | `false`, `30s`, `{}` | Optional ServiceMonitor |
+| `prometheusRule.enabled`, `.labels` | `false`, `{}` | Optional PrometheusRule, see [Alerts](#alerts) |
+| `prometheusRule.settleTimeout`, `.backupMaxAgeHours`, `.operatorJob` | `30m`, `26`, `""` | Alert thresholds and the operator's scrape job |
 
 ## Command line and environment
 
@@ -132,6 +134,38 @@ endpoint:
 | Metric | Labels | Meaning |
 |---|---|---|
 | `qdrant_operator_reconcile_errors_total` | `kind` | Reconcile failures |
-| `qdrant_operator_operations_total` | `kind`, `outcome` | Finished backups, restores and migrations |
+| `qdrant_operator_operations_total` | `kind`, `outcome` | Finished backups, restores and migrations; `outcome` is `completed` or `failed` |
 | `qdrant_operator_operation_duration_seconds` | `kind` | Wall time of the same |
 | `qdrant_operator_cluster_phase` | `namespace`, `name`, `phase` | `1` for the cluster's current phase |
+| `qdrant_operator_cluster_condition` | `namespace`, `name`, `type`, `status`, `reason` | `1` for each condition the cluster reports; the series of a condition is replaced when its status or reason changes |
+| `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup; absent until it has one |
+
+Up to 0.8.1 `outcome` repeated the phase (`Completed`, `Failed`) and used `failed` for reconcile
+errors, so one failure kind had two spellings. Queries matching `outcome="Failed"` need to match
+`failed` now.
+
+## Alerts
+
+`prometheusRule.enabled=true` (with `metrics.enabled`) installs a PrometheusRule. It needs the
+prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheus selects rules by.
+
+| Alert | Severity | Fires when |
+|---|---|---|
+| `QdrantClusterFailed` | critical | A cluster is `Failed` for 5 minutes |
+| `QdrantClusterNotSettled` | warning | A cluster stays `Pending` or `Upgrading` longer than `prometheusRule.settleTimeout` (30m) |
+| `QdrantClusterReplicasNotReady` | warning | `Ready=False` for 15 minutes |
+| `QdrantClusterHelmApplyFailing` | warning | `Progressing=False` with `HelmApplyFailed` for 15 minutes |
+| `QdrantClusterVersionSkipBlocked` | info | A version change is held back because it skips minor versions |
+| `QdrantClusterScaleDownUnsafe` | warning | A scale-down would remove pods holding shard replicas, for 5 minutes |
+| `QdrantClusterDeadPeers` | warning | `DeadPeers=True` for 30 minutes; the `reason` label tells `ShardsLost` from `RestoringReplicas` |
+| `QdrantOperationFailed` | warning | A backup, restore or migration failed in the last hour |
+| `QdrantBackupScheduleStale` | warning | A schedule's newest completed backup is older than `prometheusRule.backupMaxAgeHours` (26) |
+| `QdrantOperatorReconcileErrors` | warning | Reconciles of one kind keep failing for 30 minutes |
+| `QdrantOperatorDown` | critical | No scrape of the operator succeeds for 10 minutes |
+
+`QdrantOperatorDown` matches the target by `job` and namespace. The job is the metrics Service
+name (`<release>-metrics`) when the ServiceMonitor scrapes it; set `prometheusRule.operatorJob` if
+your scrape config names it differently.
+
+A schedule that has never completed a backup has no timestamp series, so `QdrantBackupScheduleStale`
+cannot fire for it; its failed backups raise `QdrantOperationFailed`.

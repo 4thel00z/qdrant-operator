@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -26,6 +27,8 @@ type Metrics struct {
 	Operations        *prometheus.CounterVec
 	OperationDuration *prometheus.HistogramVec
 	ClusterPhase      *prometheus.GaugeVec
+	ClusterCondition  *prometheus.GaugeVec
+	ScheduleCompleted *prometheus.GaugeVec
 }
 
 func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
@@ -47,8 +50,19 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 			Name: "qdrant_operator_cluster_phase",
 			Help: "1 for the phase a QdrantCluster is in, 0 for the others",
 		}, []string{"namespace", "name", "phase"}),
+		ClusterCondition: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "qdrant_operator_cluster_condition",
+			Help: "1 for each condition a QdrantCluster reports, with its status and reason",
+		}, []string{"namespace", "name", "type", "status", "reason"}),
+		ScheduleCompleted: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "qdrant_operator_schedule_last_completed_backup_timestamp_seconds",
+			Help: "Completion time of the newest completed backup of a QdrantBackupSchedule",
+		}, []string{"namespace", "name"}),
 	}
-	collectors := []prometheus.Collector{metrics.ReconcileErrors, metrics.Operations, metrics.OperationDuration, metrics.ClusterPhase}
+	collectors := []prometheus.Collector{
+		metrics.ReconcileErrors, metrics.Operations, metrics.OperationDuration,
+		metrics.ClusterPhase, metrics.ClusterCondition, metrics.ScheduleCompleted,
+	}
 	for _, collector := range collectors {
 		if err := registerer.Register(collector); err != nil {
 			return nil, fmt.Errorf("register operator metrics: %w", err)
@@ -61,18 +75,24 @@ func (m *Metrics) ReconcileFailed(kind domain.ResourceKind) {
 	m.ReconcileErrors.WithLabelValues(kind.Kind).Inc()
 }
 
+// OperationFinished counts a backup, restore or migration under its final phase in lower case.
 func (m *Metrics) OperationFinished(kind domain.ResourceKind, outcome string, elapsed time.Duration) {
-	m.Operations.WithLabelValues(kind.Kind, outcome).Inc()
+	m.Operations.WithLabelValues(kind.Kind, strings.ToLower(outcome)).Inc()
 	m.OperationDuration.WithLabelValues(kind.Kind).Observe(elapsed.Seconds())
 }
 
-func (m *Metrics) SetClusterPhase(namespace, name string, phase domain.ClusterPhase) {
+// SetClusterStatus exports the phase and replaces the condition series of one cluster.
+func (m *Metrics) SetClusterStatus(namespace, name string, status domain.ClusterStatus) {
 	for _, candidate := range clusterPhases {
 		value := 0.0
-		if candidate == phase {
+		if candidate == status.Phase {
 			value = 1
 		}
 		m.ClusterPhase.WithLabelValues(namespace, name, string(candidate)).Set(value)
+	}
+	m.ClusterCondition.DeletePartialMatch(prometheus.Labels{"namespace": namespace, "name": name})
+	for _, condition := range status.Conditions {
+		m.ClusterCondition.WithLabelValues(namespace, name, condition.Type, string(condition.Status), condition.Reason).Set(1)
 	}
 }
 
@@ -80,4 +100,18 @@ func (m *Metrics) ForgetCluster(namespace, name string) {
 	for _, candidate := range clusterPhases {
 		m.ClusterPhase.DeleteLabelValues(namespace, name, string(candidate))
 	}
+	m.ClusterCondition.DeletePartialMatch(prometheus.Labels{"namespace": namespace, "name": name})
+}
+
+// SetScheduleCompleted exports the newest completed backup of a schedule; a schedule without one has no series.
+func (m *Metrics) SetScheduleCompleted(namespace, name string, completed time.Time) {
+	if completed.IsZero() {
+		m.ScheduleCompleted.DeleteLabelValues(namespace, name)
+		return
+	}
+	m.ScheduleCompleted.WithLabelValues(namespace, name).Set(float64(completed.Unix()))
+}
+
+func (m *Metrics) ForgetSchedule(namespace, name string) {
+	m.ScheduleCompleted.DeleteLabelValues(namespace, name)
 }

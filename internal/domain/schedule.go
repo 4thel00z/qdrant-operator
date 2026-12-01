@@ -147,3 +147,17 @@ type BackupScheduleStatus struct {
 	RecentBackups    []BackupRecord
 	Conditions       []Condition
 }
+
+// LastCompleted is the completion time of the newest completed backup the status knows of; zero when none.
+func (s BackupScheduleStatus) LastCompleted() time.Time {
+	latest := time.Time{}
+	if s.LastBackupStatus == BackupCompleted {
+		latest = s.LastBackupTime
+	}
+	for _, record := range s.RecentBackups {
+		if record.Phase == BackupCompleted && record.CompletionTime.After(latest) {
+			latest = record.CompletionTime
+		}
+	}
+	return latest
+}
