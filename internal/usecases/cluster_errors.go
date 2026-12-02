@@ -45,3 +45,12 @@ type VersionSkipError struct {
 }
 
 func (e *VersionSkipError) Error() string { return e.Message }
+
+// ScaleDownBlockedError means the scale-down would remove pods holding the only replica of a shard; Status carries
+// the blocking condition.
+type ScaleDownBlockedError struct {
+	Message string
+	Status  domain.ClusterStatus
+}
+
+func (e *ScaleDownBlockedError) Error() string { return e.Message }
