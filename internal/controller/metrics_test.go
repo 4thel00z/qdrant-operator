@@ -71,25 +71,36 @@ func TestOperationOutcomesAreLowerCase(t *testing.T) {
 	}
 }
 
-func TestScheduleCompletionIsExportedOnlyForActiveSchedulesWithACompletedBackup(t *testing.T) {
+func TestScheduleCompletionStartsAtTheScheduleCreationTime(t *testing.T) {
 	metrics := newMetrics(t)
-	metrics.SetScheduleStatus("search", "nightly", domain.BackupScheduleStatus{Phase: domain.ScheduleActive})
-	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
-		t.Errorf("series before a completed backup %d", got)
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	metrics.SetScheduleStatus("search", "nightly", created, domain.BackupScheduleStatus{Phase: domain.ScheduleActive})
+	if got := testutil.ToFloat64(metrics.ScheduleCompleted.WithLabelValues("search", "nightly")); got != float64(created.Unix()) {
+		t.Errorf("timestamp before a completed backup %v, want the creation time", got)
 	}
+	failed := domain.BackupScheduleStatus{Phase: domain.ScheduleActive, LastBackupStatus: domain.BackupFailed, LastBackupTime: created.Add(time.Hour)}
+	metrics.SetScheduleStatus("search", "nightly", created, failed)
+	if got := testutil.ToFloat64(metrics.ScheduleCompleted.WithLabelValues("search", "nightly")); got != float64(created.Unix()) {
+		t.Errorf("timestamp after a failed backup %v, want the creation time", got)
+	}
+}
+
+func TestScheduleCompletionIsExportedOnlyForActiveSchedules(t *testing.T) {
+	metrics := newMetrics(t)
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 	completed := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
 	active := domain.BackupScheduleStatus{Phase: domain.ScheduleActive, LastBackupStatus: domain.BackupCompleted, LastBackupTime: completed}
-	metrics.SetScheduleStatus("search", "nightly", active)
+	metrics.SetScheduleStatus("search", "nightly", created, active)
 	if got := testutil.ToFloat64(metrics.ScheduleCompleted.WithLabelValues("search", "nightly")); got != float64(completed.Unix()) {
 		t.Errorf("timestamp %v", got)
 	}
 	suspended := active
 	suspended.Phase = domain.ScheduleSuspended
-	metrics.SetScheduleStatus("search", "nightly", suspended)
+	metrics.SetScheduleStatus("search", "nightly", created, suspended)
 	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
 		t.Errorf("series while suspended %d", got)
 	}
-	metrics.SetScheduleStatus("search", "nightly", active)
+	metrics.SetScheduleStatus("search", "nightly", created, active)
 	metrics.ForgetSchedule("search", "nightly")
 	if got := testutil.CollectAndCount(metrics.ScheduleCompleted); got != 0 {
 		t.Errorf("series after forget %d", got)
