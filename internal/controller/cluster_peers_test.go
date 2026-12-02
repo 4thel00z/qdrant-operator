@@ -111,7 +111,7 @@ func healthyPeers(w *world, qdrant *fakes.Qdrant) {
 
 func rebuiltPod(w *world, qdrant *fakes.Qdrant) {
 	healthyPeers(w, qdrant)
-	qdrant.ReplicationFactors["docs"] = 2
+	qdrant.Factors["docs"] = 2
 	qdrant.Replicas["docs"] = []domain.Replica{
 		{ShardID: 0, PeerID: 100, State: domain.ShardActive},
 		{ShardID: 0, PeerID: 101, State: "Dead"},
@@ -124,7 +124,7 @@ func rebuiltPod(w *world, qdrant *fakes.Qdrant) {
 
 func lopsidedShards(w *world, qdrant *fakes.Qdrant) {
 	healthyPeers(w, qdrant)
-	qdrant.ReplicationFactors["docs"] = 1
+	qdrant.Factors["docs"] = 1
 	for shard := range peerPods {
 		qdrant.Replicas["docs"] = append(qdrant.Replicas["docs"], domain.Replica{ShardID: shard, PeerID: 100, State: domain.ShardActive})
 	}
@@ -132,7 +132,7 @@ func lopsidedShards(w *world, qdrant *fakes.Qdrant) {
 
 func evenShards(w *world, qdrant *fakes.Qdrant) {
 	healthyPeers(w, qdrant)
-	qdrant.ReplicationFactors["docs"] = 1
+	qdrant.Factors["docs"] = 1
 	for shard := range peerPods {
 		qdrant.Replicas["docs"] = append(qdrant.Replicas["docs"], domain.Replica{ShardID: shard, PeerID: uint64(100 + shard), State: domain.ShardActive})
 	}

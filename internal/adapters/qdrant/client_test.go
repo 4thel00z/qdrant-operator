@@ -511,25 +511,39 @@ func TestCollectionShards(t *testing.T) {
 	cluster := `{"peer_id":10,"shard_count":3,"local_shards":[{"shard_id":0,"points_count":5,"state":"Active"}],` +
 		`"remote_shards":[{"shard_id":1,"peer_id":18446744073709551615,"state":"Active"},{"shard_id":0,"peer_id":12,"state":"Dead"}],` +
 		`"shard_transfers":[{"shard_id":2,"from":10,"to":12,"sync":false}],"resharding_operations":[{"direction":"up"}]}`
-	f := newFixture(t, ok(cluster), ok(`{"status":"green","config":{"params":{"replication_factor":2}}}`),
-		ok(`{"peer_id":10,"shard_count":0}`), ok(`{"config":{"params":{"replication_factor":null}}}`))
+	f := newFixture(t, ok(cluster), ok(`{"peer_id":10,"shard_count":0}`))
 	shards, err := f.client.CollectionShards(context.Background(), f.node, "docs")
 	must(t, err)
-	want := domain.CollectionShards{Collection: "docs", ReplicationFactor: 2, Transfers: 2, Replicas: []domain.Replica{
+	want := domain.CollectionShards{Collection: "docs", Transfers: 2, Replicas: []domain.Replica{
 		{ShardID: 0, PeerID: 10, State: "Active"},
 		{ShardID: 1, PeerID: 18446744073709551615, State: "Active"},
 		{ShardID: 0, PeerID: 12, State: "Dead"},
 	}}
-	if shards.Collection != want.Collection || shards.ReplicationFactor != 2 || shards.Transfers != 2 || !slices.Equal(shards.Replicas, want.Replicas) {
+	if shards.Collection != want.Collection || shards.Transfers != 2 || !slices.Equal(shards.Replicas, want.Replicas) {
 		t.Fatalf("want %+v got %+v", want, shards)
 	}
 	empty, err := f.client.CollectionShards(context.Background(), f.node, "docs")
 	must(t, err)
-	if len(empty.Replicas) != 0 || empty.ReplicationFactor != 1 || empty.Transfers != 0 {
+	if len(empty.Replicas) != 0 || empty.Transfers != 0 {
 		t.Fatalf("empty %+v", empty)
 	}
 	f.expect(0, "GET", "/collections/docs/cluster", "", "")
-	f.expect(1, "GET", "/collections/docs", "", "")
+	f.expect(1, "GET", "/collections/docs/cluster", "", "")
+}
+
+func TestReplicationFactorsComeFromTheNodesTelemetry(t *testing.T) {
+	telemetry := `{"collections":{"number_of_collections":2,"collections":[` +
+		`{"id":"docs","config":{"params":{"shard_number":3,"replication_factor":2}}},` +
+		`{"id":"notes","config":{"params":{"shard_number":1}}}]}}`
+	f := newFixture(t, ok(telemetry))
+
+	factors, err := f.client.ReplicationFactors(context.Background(), f.node)
+
+	must(t, err)
+	if len(factors) != 2 || factors["docs"] != 2 || factors["notes"] != 1 {
+		t.Fatalf("factors %v", factors)
+	}
+	f.expectOnly("GET", "/telemetry", "details_level=2", "")
 }
 
 func TestApplyShardOperation(t *testing.T) {

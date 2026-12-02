@@ -163,7 +163,7 @@ func TestShardOperationsAndPeerRemoval(t *testing.T) {
 	must(t, q.ApplyShardOperation(ctx, node, move))
 	shards, err := q.CollectionShards(ctx, node, "docs")
 	must(t, err)
-	if shards.Transfers != 1 || shards.ReplicationFactor != 1 || len(shards.Replicas) != 2 {
+	if shards.Transfers != 1 || len(shards.Replicas) != 2 {
 		t.Fatalf("pending %+v", shards)
 	}
 	must(t, q.Settle())

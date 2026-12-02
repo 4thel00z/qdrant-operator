@@ -94,7 +94,7 @@ type Qdrant struct {
 	Peers              map[uint64]string
 	NodePeerIDs        map[string]uint64
 	Replicas           map[string][]domain.Replica
-	ReplicationFactors map[string]int
+	Factors            map[string]int
 	SlowTransfers      bool
 	// UnreachableAfterUpserts, when set, makes upserts fail as unreachable once that many have succeeded.
 	UnreachableAfterUpserts *int
@@ -125,7 +125,7 @@ func NewQdrant() *Qdrant {
 		Peers:              map[uint64]string{},
 		NodePeerIDs:        map[string]uint64{},
 		Replicas:           map[string][]domain.Replica{},
-		ReplicationFactors: map[string]int{},
+		Factors:            map[string]int{},
 		RestoreBodies:      map[string]domain.JSON{},
 		YellowPolls:        map[string]int{},
 	}
@@ -643,10 +643,6 @@ func (q *Qdrant) ClusterTopology(_ context.Context, node domain.QdrantNode) (dom
 func (q *Qdrant) CollectionShards(_ context.Context, _ domain.QdrantNode, collection string) (domain.CollectionShards, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	replicationFactor, ok := q.ReplicationFactors[collection]
-	if !ok {
-		replicationFactor = 1
-	}
 	transfers := 0
 	for _, operation := range q.Pending {
 		if operation.Collection == collection {
@@ -654,11 +650,17 @@ func (q *Qdrant) CollectionShards(_ context.Context, _ domain.QdrantNode, collec
 		}
 	}
 	return domain.CollectionShards{
-		Collection:        collection,
-		Replicas:          slices.Clone(q.Replicas[collection]),
-		ReplicationFactor: replicationFactor,
-		Transfers:         transfers,
+		Collection: collection,
+		Replicas:   slices.Clone(q.Replicas[collection]),
+		Transfers:  transfers,
 	}, nil
+}
+
+// ReplicationFactors returns Factors; a collection missing from it has the default factor of 1.
+func (q *Qdrant) ReplicationFactors(_ context.Context, _ domain.QdrantNode) (map[string]int, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return maps.Clone(q.Factors), nil
 }
 
 // ApplyShardOperation runs the operation at once, or queues a move or replicate until Settle when SlowTransfers is set.

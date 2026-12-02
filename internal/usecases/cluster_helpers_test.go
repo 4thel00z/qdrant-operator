@@ -96,7 +96,7 @@ func conditionMessage(status domain.ClusterStatus, conditionType string) string 
 func peeredQdrant(pods int) *fakes.Qdrant {
 	qdrant := fakes.NewQdrant()
 	qdrant.AddCollection(clusterPodURL(0), "docs", 0, nil)
-	qdrant.ReplicationFactors["docs"] = 1
+	qdrant.Factors["docs"] = 1
 	for shard := range pods {
 		qdrant.Replicas["docs"] = append(qdrant.Replicas["docs"], domain.Replica{ShardID: shard, PeerID: uint64(100 + shard), State: domain.ShardActive})
 	}
@@ -110,7 +110,7 @@ func peeredQdrant(pods int) *fakes.Qdrant {
 // rebuiltPodQdrant has pod 1 back on an empty volume: new peer 201 at the URI of dead peer 101.
 func rebuiltPodQdrant() *fakes.Qdrant {
 	qdrant := peeredQdrant(3)
-	qdrant.ReplicationFactors["docs"] = 2
+	qdrant.Factors["docs"] = 2
 	qdrant.Replicas["docs"] = []domain.Replica{
 		{ShardID: 0, PeerID: 100, State: domain.ShardActive},
 		{ShardID: 0, PeerID: 101, State: "Dead"},
