@@ -350,7 +350,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (namespace, name, type, status, reason) (qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=~\"Ready|Progressing|ScaleDownUnsafe|DeadPeers\"})",
+          "expr": "max by (namespace, name, type, status, reason) (qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=~\"Ready|Progressing|ScaleDownUnsafe|DeadPeers|ShardsAvailable\"})",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
