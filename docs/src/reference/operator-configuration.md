@@ -23,6 +23,7 @@
 | `metrics.serviceMonitor.enabled`, `.interval`, `.labels` | `false`, `30s`, `{}` | Optional ServiceMonitor |
 | `prometheusRule.enabled`, `.labels` | `false`, `{}` | Optional PrometheusRule, see [Alerts](#alerts) |
 | `prometheusRule.settleTimeout`, `.backupMaxAgeHours`, `.operatorJob` | `30m`, `26`, `""` | Alert thresholds and the operator's scrape job |
+| `grafanaDashboard.enabled`, `.labels`, `.annotations` | `false`, `grafana_dashboard: "1"`, `{}` | Optional ConfigMap with a Grafana dashboard, see [Dashboard](#dashboard) |
 
 ## Command line and environment
 
@@ -181,3 +182,17 @@ succeeds. A suspended schedule has no series and does not alert; failed backups 
 `backupMaxAgeHours` applies to every schedule: with the default of 26, a weekly schedule alerts
 between its runs. Raise it above your longest interval, or silence the alert per schedule with a
 `name` matcher in Alertmanager.
+
+## Dashboard
+
+`grafanaDashboard.enabled=true` (with `metrics.enabled`) installs a ConfigMap
+`<release>-dashboard` holding a Grafana dashboard, labelled `grafana_dashboard: "1"` for the
+Grafana sidecar of kube-prometheus-stack. Change `grafanaDashboard.labels` if your sidecar selects
+another label, and set `grafanaDashboard.annotations` (for example `grafana_folder`) to pick a
+folder. The JSON is also in the chart under `dashboards/qdrant-operator.json` for importing by hand.
+
+It shows the operator's scrape targets, cluster phases and conditions, resources waiting for a
+dependency, the age of each schedule's newest completed backup, finished operations and their
+duration, and reconcile errors. The data source, the operator's `job` and the resource
+`namespace` are dashboard variables. Like the alerts, it filters on the resource `namespace`
+label, so it needs the scrape to keep it (see [Alerts](#alerts)).
