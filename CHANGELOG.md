@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.10.0](https://github.com/4thel00z/qdrant-operator/compare/v0.9.0...v0.10.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cluster:** a scale-down without scaling.drainOnScaleDown that would remove the only replica of a shard is no longer applied; annotate the cluster qdrant.io/allow-unsafe-scale-down=true to apply it anyway.
+
+### Features
+
+* **chart:** optional Grafana dashboard ([75af2d5](https://github.com/4thel00z/qdrant-operator/commit/75af2d5b7f4ffba111a2918100745679d433c8f0))
+* **chart:** optional Grafana dashboard ConfigMap ([85cb261](https://github.com/4thel00z/qdrant-operator/commit/85cb26108a8e2350970fc896d25ea02bd0bf0bda))
+* **chart:** show ShardsAvailable in the dashboard's conditions panel ([21bb668](https://github.com/4thel00z/qdrant-operator/commit/21bb668b819c7343a950ea68c97c8aa43556659f))
+* **cluster:** hold back a scale-down that would strand shard replicas ([7c73e9d](https://github.com/4thel00z/qdrant-operator/commit/7c73e9d644f860ea6ccbff2b9fb0f2a19172ad35))
+* **cluster:** hold back a scale-down that would strand shard replicas ([26f6707](https://github.com/4thel00z/qdrant-operator/commit/26f67077e52d92524224274c35bc0ed09d9b00b8))
+* **cluster:** report dead peers without removeDeadPeers ([a819645](https://github.com/4thel00z/qdrant-operator/commit/a819645f1733968fa53cb0e1d413caa56743bc01))
+* **cluster:** report dead peers without removeDeadPeers ([039a221](https://github.com/4thel00z/qdrant-operator/commit/039a221d62747953c7352b4e00fd686db8e11ebe))
+* **cluster:** report shards no running pod serves in ShardsAvailable ([6c6d050](https://github.com/4thel00z/qdrant-operator/commit/6c6d0501d1744a40969800bdeeee812dcdb2b9c4))
+* **cluster:** report shards no running pod serves in ShardsAvailable ([1d8be45](https://github.com/4thel00z/qdrant-operator/commit/1d8be45d73b6293471749c5196ce03dfab8ee0dd))
+
+
+### Bug Fixes
+
+* **metrics:** alert on schedules that never completed a backup ([0a600bc](https://github.com/4thel00z/qdrant-operator/commit/0a600bc6094ee6bc6b1758a309f6fea7a7611f66))
+* **metrics:** alert on schedules that never completed a backup ([5e84104](https://github.com/4thel00z/qdrant-operator/commit/5e841047e31ad54028efc03f123bb33099c853dd))
+* **qdrant:** read replication factors from telemetry, not collection info ([df275a4](https://github.com/4thel00z/qdrant-operator/commit/df275a440bc1962749ca21ca822cd9d46e01d2c7))
+
 ## [0.9.0](https://github.com/4thel00z/qdrant-operator/compare/v0.8.1...v0.9.0) (2026-12-01)
 
 
