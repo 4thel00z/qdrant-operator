@@ -10,6 +10,7 @@ import (
 
 	"github.com/4thel00z/qdrant-operator/internal/domain"
 	"github.com/4thel00z/qdrant-operator/internal/ports"
+	"strconv"
 )
 
 func now(clock Clock) time.Time {
@@ -148,6 +149,14 @@ func describeLosses(losses []domain.ShardLoss) string {
 	described := make([]string, 0, len(losses))
 	for _, loss := range losses {
 		described = append(described, loss.Describe())
+	}
+	return strings.Join(described, ", ")
+}
+
+func describePeers(peers []uint64) string {
+	described := make([]string, 0, len(peers))
+	for _, peer := range peers {
+		described = append(described, strconv.FormatUint(peer, 10))
 	}
 	return strings.Join(described, ", ")
 }

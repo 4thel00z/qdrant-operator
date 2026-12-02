@@ -231,20 +231,22 @@ func TestClusterControllerRemovesADeadPeerAfterRestoringItsShards(t *testing.T) 
 	})
 }
 
-func TestClusterControllerLeavesADeadPeerAloneWithoutRemoveDeadPeers(t *testing.T) {
+func TestClusterControllerOnlyReportsADeadPeerWithoutRemoveDeadPeers(t *testing.T) {
 	qdrant := &peerQdrant{Qdrant: fakes.NewQdrant()}
 	w := startWorld(t, func(w *world) { rebuiltPod(w, qdrant.Qdrant) }, registerPeerClusters(qdrant))
 	settledStatefulSet(t, w)
 	create(t, w, clusterObject("db", peerClusterSpec(qdrantv1alpha1.ClusterScaling{})))
 	awaitRunning(t, w)
 
+	eventually(t, func() (bool, string) {
+		object := clusterFetch(t, w, "db")
+		condition, found := statusCondition(object, "DeadPeers")
+		return found && condition.Status == "True" && condition.Reason == "DeadPeersFound", fmt.Sprintf("conditions %+v", object.Status.Conditions)
+	})
 	consistently(t, 3*time.Second, func() (bool, string) {
 		operations, removed := qdrant.shardOperations(), qdrant.removedPeers()
 		return len(operations) == 0 && len(removed) == 0, fmt.Sprintf("operations %+v, removed %+v", operations, removed)
 	})
-	if _, found := statusCondition(clusterFetch(t, w, "db"), "DeadPeers"); found {
-		t.Error("DeadPeers condition written without removeDeadPeers")
-	}
 }
 
 func TestClusterControllerMovesShardsToIdlePeersWhenRebalancing(t *testing.T) {

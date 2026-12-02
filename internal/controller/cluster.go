@@ -173,7 +173,7 @@ func (r *ClusterReconciler) failed(ctx context.Context, err error) (ctrl.Result,
 }
 
 func (r *ClusterReconciler) recoverPeers(ctx context.Context, key types.NamespacedName, spec domain.ClusterSpec, status domain.ClusterStatus, memory clusterMemory, now time.Time) (domain.ClusterStatus, error) {
-	if spec.Scaling.RemoveDeadPeers && now.Sub(memory.lastRecover) >= r.Timing.PeerRecovery {
+	if now.Sub(memory.lastRecover) >= r.Timing.PeerRecovery {
 		memory.lastRecover = now
 		r.memory.store(key, memory)
 		recovered, err := usecases.RecoverDeadPeers{Qdrant: r.Qdrant, Kubernetes: r.Kubernetes, Clock: r.Clock}.Execute(ctx, spec, status)
@@ -199,9 +199,7 @@ func (r *ClusterReconciler) nextPass(spec domain.ClusterSpec, status domain.Clus
 	if usecases.IsApplyFailed(status.Conditions) {
 		next = min(next, r.Timing.HelmRetry-now.Sub(memory.lastApply))
 	}
-	if spec.Scaling.RemoveDeadPeers {
-		next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRecover))
-	}
+	next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRecover))
 	if spec.Scaling.Rebalance {
 		next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRebalance))
 	}
