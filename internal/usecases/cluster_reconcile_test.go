@@ -271,24 +271,6 @@ func TestEnablingSnapshotPersistenceRecreatesTheStatefulSet(t *testing.T) {
 	clusterAssertEqual(t, kubernetes.Orphaned, []string{clusterStsKey})
 }
 
-func TestScaleDownWithoutDrainFlagsShardsOnTheRemovedPeer(t *testing.T) {
-	helm := fakes.NewCountingHelm()
-	kubernetes := clusterKubernetes()
-	kubernetes.StatefulSets[clusterStsKey] = domain.StatefulSetStatus{Replicas: 3, ReadyReplicas: 3}
-	kubernetes.VolumeClaims[clusterNS] = claimSet(3)
-	qdrant := peeredQdrant(3)
-
-	status := reconcileOK(t, clusterReconciler(helm, kubernetes, qdrant), clusterSpec(t, 2, nil), 2, clusterPending())
-
-	clusterAssertEqual(t, helm.ApplyCalls(), 1)
-	clusterAssertEqual(t, kubernetes.VolumeClaims[clusterNS], claimSet(3))
-	clusterAssertEqual(t, len(qdrant.ShardOperations), 0)
-	clusterAssertEqual(t, conditionsOf(status)["ScaleDownUnsafe"], conditionState{domain.ConditionTrue, "ShardsOnRemovedPeers"})
-	if !strings.Contains(conditionMessage(status, "ScaleDownUnsafe"), "docs/2") {
-		t.Errorf("message %q", conditionMessage(status, "ScaleDownUnsafe"))
-	}
-}
-
 func TestScaleDownDrainMovesShardsThenRemovesPeersThenApplies(t *testing.T) {
 	ctx := context.Background()
 	helm := fakes.NewCountingHelm()

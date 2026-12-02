@@ -58,6 +58,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 		return r.invalid(err)
 	}
 	spec.AllowVersionSkip = object.Annotations[domain.AllowVersionSkipAnnotation] == "true"
+	spec.AllowUnsafeScaleDown = object.Annotations[domain.AllowUnsafeScaleDownAnnotation] == "true"
 	now := r.Clock()
 	memory := r.memory.load(request.NamespacedName, now)
 	if r.applyDue(object, spec, current, memory, now) {
@@ -90,6 +91,7 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 		return ctrl.Result{}, ctx.Err()
 	}
 	var skip *usecases.VersionSkipError
+	var blocked *usecases.ScaleDownBlockedError
 	var pending *usecases.ScaleDownPendingError
 	var rolling *usecases.RolloutInProgressError
 	var release *usecases.ReleaseApplyError
@@ -97,6 +99,9 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 	case errors.As(err, &skip):
 		r.Recorder.Eventf(object, nil, corev1.EventTypeWarning, usecases.VersionSkipBlocked, "Reconcile", "%s", skip.Message)
 		return r.writeAndRetry(ctx, object, &skip.Status, err, r.observeInterval(current.Phase))
+	case errors.As(err, &blocked):
+		r.Recorder.Eventf(object, nil, corev1.EventTypeWarning, usecases.ScaleDownBlocked, "Reconcile", "%s", blocked.Message)
+		return r.writeAndRetry(ctx, object, &blocked.Status, err, r.observeInterval(current.Phase))
 	case errors.As(err, &pending):
 		return r.writeAndRetry(ctx, object, &pending.Status, err, r.Timing.ScaleDownPoll)
 	case errors.As(err, &rolling):

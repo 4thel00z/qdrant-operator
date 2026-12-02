@@ -139,7 +139,7 @@ endpoint:
 | `qdrant_operator_cluster_phase` | `namespace`, `name`, `phase` | `1` for the cluster's current phase |
 | `qdrant_operator_cluster_condition` | `namespace`, `name`, `type`, `status`, `reason` | `1` for each condition the cluster reports; the series of a condition is replaced when its status or reason changes |
 | `qdrant_operator_resource_waiting` | `kind`, `namespace`, `name` | `1` while a backup, restore, migration, schedule, collection or access key waits for a cluster, source or secret that is missing, not ready or unreachable; each wait is also a `Waiting` Warning event naming it |
-| `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup; absent until it has one and while the schedule is suspended |
+| `qdrant_operator_schedule_last_completed_backup_timestamp_seconds` | `namespace`, `name` | Completion time of a schedule's newest completed backup, or its creation time until one completes; absent while the schedule is suspended |
 
 Up to 0.8.1 `outcome` repeated the phase (`Completed`, `Failed`) and used `failed` for reconcile
 errors, so one failure kind had two spellings. Queries matching `outcome="Failed"` need to match
@@ -157,11 +157,12 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 | `QdrantClusterReplicasNotReady` | warning | `Ready=False` for 15 minutes |
 | `QdrantClusterHelmApplyFailing` | warning | `Progressing=False` with `HelmApplyFailed` for 15 minutes |
 | `QdrantClusterVersionSkipBlocked` | info | A version change is held back because it skips minor versions |
-| `QdrantClusterScaleDownUnsafe` | warning | A scale-down without `drainOnScaleDown` removed pods holding shard replicas, for 5 minutes; clears once no replica is on a peer beyond the replica count |
+| `QdrantClusterScaleDownBlocked` | info | A scale-down is held back because a pod it removes holds the only replica of a shard |
+| `QdrantClusterScaleDownUnsafe` | warning | A scale-down allowed by `qdrant.io/allow-unsafe-scale-down` removed pods holding shard replicas, for 5 minutes; clears once no replica is on a peer beyond the replica count |
 | `QdrantClusterDeadPeers` | warning | `DeadPeers=True` for 30 minutes; the `reason` label tells `DeadPeersFound` (no `removeDeadPeers`), `RestoringReplicas` and `ShardsLost` apart |
 | `QdrantOperationFailed` | warning | A backup, restore or migration failed in the last hour |
 | `QdrantResourceWaiting` | warning | A resource waits for a missing, unready or unreachable dependency for 30 minutes |
-| `QdrantBackupScheduleStale` | warning | A schedule's newest completed backup is older than `prometheusRule.backupMaxAgeHours` (26) |
+| `QdrantBackupScheduleStale` | warning | A schedule's newest completed backup, or the schedule itself when none has completed, is older than `prometheusRule.backupMaxAgeHours` (26) |
 | `QdrantOperatorReconcileErrors` | warning | Reconciles of one kind keep failing for 30 minutes |
 | `QdrantOperatorDown` | critical | No scrape of the operator succeeds for 10 minutes |
 
@@ -173,8 +174,10 @@ The resource series carry the resource's `namespace` label. The chart's ServiceM
 `honorLabels: true` so the scrape keeps it; a scrape config of your own needs `honor_labels: true`,
 or Prometheus renames it to `exported_namespace` and the alerts name the operator's namespace.
 
-A schedule that has never completed a backup, or is suspended, has no timestamp series, so
-`QdrantBackupScheduleStale` does not fire for it; failed backups raise `QdrantOperationFailed`.
+Until a schedule completes its first backup, its timestamp series holds the schedule's creation
+time, so `QdrantBackupScheduleStale` fires `backupMaxAgeHours` after creation when no backup
+succeeds. A suspended schedule has no series and does not alert; failed backups also raise
+`QdrantOperationFailed`.
 `backupMaxAgeHours` applies to every schedule: with the default of 26, a weekly schedule alerts
 between its runs. Raise it above your longest interval, or silence the alert per schedule with a
 `name` matcher in Alertmanager.

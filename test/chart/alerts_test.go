@@ -58,7 +58,7 @@ func exportedSeries(t *testing.T) []string {
 		Conditions: []domain.Condition{{Type: "Ready", Status: domain.ConditionTrue, Reason: "AllReplicasReady"}},
 	})
 	metrics.SetWaiting(domain.Collections, "ns", "orphan", true)
-	metrics.SetScheduleStatus("ns", "nightly", domain.BackupScheduleStatus{
+	metrics.SetScheduleStatus("ns", "nightly", time.Unix(1, 0), domain.BackupScheduleStatus{
 		Phase:            domain.ScheduleActive,
 		LastBackupStatus: domain.BackupCompleted,
 		LastBackupTime:   time.Unix(1, 0),

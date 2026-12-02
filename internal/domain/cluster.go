@@ -299,7 +299,12 @@ func (t TopologySpreadSpec) HelmValues(replicas int, selector map[string]string)
 	return constraints
 }
 
-// ScalingSpec is opt-in peer management; with everything off the operator only changes the replica count.
+// AllowUnsafeScaleDownAnnotation set to "true" on a QdrantCluster lets a scale-down remove pods holding the only
+// replica of a shard.
+const AllowUnsafeScaleDownAnnotation = "qdrant.io/allow-unsafe-scale-down"
+
+// ScalingSpec is opt-in peer management; with everything off the operator only changes the replica count and holds
+// back a scale-down that would strand shard replicas.
 type ScalingSpec struct {
 	DrainOnScaleDown bool
 	RemoveDeadPeers  bool
@@ -307,30 +312,31 @@ type ScalingSpec struct {
 }
 
 type ClusterSpec struct {
-	Name                string
-	Namespace           string
-	Version             string
-	Replicas            int
-	Image               ImageSpec
-	Resources           Resources
-	Persistence         PersistenceSpec
-	SnapshotPersistence SnapshotPersistenceSpec
-	Distributed         DistributedSpec
-	Service             ServiceSpec
-	APIKey              APIKeySpec
-	ReadOnlyAPIKey      APIKeySpec
-	TLS                 TLSSpec
-	Metrics             MetricsSpec
-	Scheduling          SchedulingSpec
-	PodMetadata         PodMetadataSpec
-	DisruptionBudget    DisruptionBudgetSpec
-	TopologySpread      TopologySpreadSpec
-	Scaling             ScalingSpec
-	Rollout             RolloutStrategy
-	MinReadySeconds     int
-	Pod                 PodSettingsSpec
-	Config              JSON
-	AllowVersionSkip    bool
+	Name                 string
+	Namespace            string
+	Version              string
+	Replicas             int
+	Image                ImageSpec
+	Resources            Resources
+	Persistence          PersistenceSpec
+	SnapshotPersistence  SnapshotPersistenceSpec
+	Distributed          DistributedSpec
+	Service              ServiceSpec
+	APIKey               APIKeySpec
+	ReadOnlyAPIKey       APIKeySpec
+	TLS                  TLSSpec
+	Metrics              MetricsSpec
+	Scheduling           SchedulingSpec
+	PodMetadata          PodMetadataSpec
+	DisruptionBudget     DisruptionBudgetSpec
+	TopologySpread       TopologySpreadSpec
+	Scaling              ScalingSpec
+	Rollout              RolloutStrategy
+	MinReadySeconds      int
+	Pod                  PodSettingsSpec
+	Config               JSON
+	AllowVersionSkip     bool
+	AllowUnsafeScaleDown bool
 }
 
 // DefaultClusterSpec carries the defaults of the QdrantCluster CRD.
