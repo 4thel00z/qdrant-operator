@@ -49,3 +49,13 @@ prometheusRule:
   backupMaxAgeHours: 26
   # The job label Prometheus gives the operator's metrics target; defaults to the metrics Service name.
   operatorJob: ""
+
+# ConfigMap holding a Grafana dashboard of the operator's metrics, for the Grafana sidecar that loads
+# dashboards from labelled ConfigMaps. Needs metrics.enabled.
+grafanaDashboard:
+  enabled: false
+  # Labels the sidecar selects dashboards by.
+  labels:
+    grafana_dashboard: "1"
+  # E.g. grafana_folder: Qdrant, for a sidecar that reads the folder from an annotation.
+  annotations: {}
