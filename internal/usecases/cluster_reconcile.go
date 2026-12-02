@@ -12,8 +12,8 @@ import (
 
 // ReconcileCluster applies the Helm release of a QdrantCluster.
 //
-// Execute returns VersionSkipError, ScaleDownPendingError, RolloutInProgressError or ReleaseApplyError, each carrying
-// the status to write before the caller retries, and plain errors for everything else.
+// Execute returns VersionSkipError, ScaleDownBlockedError, ScaleDownPendingError, RolloutInProgressError or
+// ReleaseApplyError, each carrying the status to write before the caller retries, and plain errors for everything else.
 type ReconcileCluster struct {
 	Helm       ports.Helm
 	Kubernetes ports.Kubernetes
@@ -23,6 +23,8 @@ type ReconcileCluster struct {
 }
 
 const VersionSkipBlocked = "VersionSkipBlocked"
+
+const ScaleDownBlocked = "ScaleDownBlocked"
 
 // IsApplyFailed reports whether the conditions record a failed helm apply.
 func IsApplyFailed(conditions []domain.Condition) bool {
@@ -199,8 +201,13 @@ func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpe
 	if len(stranded) == 0 {
 		return current, nil
 	}
-	message := "scale-down strands shard replicas: " + joinLimited(stranded, 10)
-	return withProgress(r.Clock, current, "ScaleDownUnsafe", true, "ShardsOnRemovedPeers", message), nil
+	shards := joinLimited(stranded, 10)
+	if !spec.AllowUnsafeScaleDown {
+		message := fmt.Sprintf("scale-down to %d replicas would strand shard replicas: %s; move them, set scaling.drainOnScaleDown, or annotate %s=true", spec.Replicas, shards, domain.AllowUnsafeScaleDownAnnotation)
+		blocked := withProgress(r.Clock, current, "Progressing", false, ScaleDownBlocked, message)
+		return current, &ScaleDownBlockedError{Message: message, Status: blocked}
+	}
+	return withProgress(r.Clock, current, "ScaleDownUnsafe", true, "ShardsOnRemovedPeers", "scale-down strands shard replicas: "+shards), nil
 }
 
 // strandedShards lists the shard replicas on peers at or beyond the replica count that have no other home.

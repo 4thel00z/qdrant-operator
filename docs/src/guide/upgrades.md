@@ -129,8 +129,11 @@ Raising `replicas` adds pods that join the cluster through the p2p port and
 start empty. Qdrant does not rebalance existing shards onto them by itself;
 set `scaling.rebalance: true` to have the operator move replicas onto them.
 Lowering `replicas` removes the highest ordinals; with
-`scaling.drainOnScaleDown: true` the operator moves their shards away first,
-otherwise the collections holding them turn yellow or red.
+`scaling.drainOnScaleDown: true` the operator moves their shards away first.
+Without it, a scale-down that would remove the only replica of a shard is held
+back (`ScaleDownBlocked`) until the shards have moved or the cluster is
+annotated `qdrant.io/allow-unsafe-scale-down=true`; with the annotation the
+collections holding those shards turn yellow or red.
 
 A `QdrantCollection` with `shardNumber` unset lets Qdrant pick the shard
 count at creation time from the node count then, and the number never
