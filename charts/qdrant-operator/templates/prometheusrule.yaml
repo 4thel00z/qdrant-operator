@@ -76,7 +76,7 @@ spec:
             severity: warning
           annotations:
             summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has dead peers ({{ $labels.reason }})`}}
-            description: {{`A peer no pod answers for is still a cluster member. ShardsLost means its replicas have no healthy copy.`}}
+            description: {{`A peer no pod answers for is still a cluster member. ShardsLost means its replicas have no healthy copy; DeadPeersFound means scaling.removeDeadPeers is off, so the operator does not repair it.`}}
     - name: qdrant-operator.operations
       rules:
         - alert: QdrantOperationFailed

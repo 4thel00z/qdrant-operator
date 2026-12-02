@@ -89,6 +89,9 @@ func (r RecoverDeadPeers) Execute(ctx context.Context, spec domain.ClusterSpec, 
 	if len(plan.Lost) > 0 {
 		return withProgress(r.Clock, current, "DeadPeers", true, "ShardsLost", "no healthy replica to restore from: "+describeLosses(plan.Lost)), nil
 	}
+	if !spec.Scaling.RemoveDeadPeers {
+		return withProgress(r.Clock, current, "DeadPeers", true, "DeadPeersFound", fmt.Sprintf("peers %s have no pod; set scaling.removeDeadPeers to restore their replicas and remove them", describePeers(dead))), nil
+	}
 	for _, operation := range plan.Operations {
 		if err := r.Qdrant.ApplyShardOperation(ctx, node, operation); err != nil {
 			return current, fmt.Errorf("apply %s: %w", operation.Describe(), err)

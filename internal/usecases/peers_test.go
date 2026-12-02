@@ -8,6 +8,7 @@ import (
 	"github.com/4thel00z/qdrant-operator/internal/domain"
 	"github.com/4thel00z/qdrant-operator/internal/fakes"
 	"github.com/4thel00z/qdrant-operator/internal/usecases"
+	"strings"
 )
 
 func recoverOK(t *testing.T, use usecases.RecoverDeadPeers, spec domain.ClusterSpec, current domain.ClusterStatus) domain.ClusterStatus {
@@ -73,6 +74,21 @@ func TestDeadPeerIsRestoredFromActiveReplicasThenRemoved(t *testing.T) {
 	clusterAssertEqual(t, qdrant.RemovedPeers, []fakes.RemovedPeer{{PeerID: 101, Force: true}})
 	clusterAssertEqual(t, conditionsOf(done)["DeadPeers"], conditionState{domain.ConditionFalse, "DeadPeersRemoved"})
 	clusterAssertEqual(t, shardPeers(qdrant), [][2]uint64{{0, 100}, {0, 201}, {1, 100}, {1, 102}})
+}
+
+func TestDeadPeerIsOnlyReportedWithoutRemoveDeadPeers(t *testing.T) {
+	kubernetes := clusterKubernetes()
+	settledStatefulSet(kubernetes, 3)
+	qdrant := rebuiltPodQdrant()
+
+	status := recoverOK(t, usecases.RecoverDeadPeers{Qdrant: qdrant, Kubernetes: kubernetes, Clock: clusterClock}, clusterSpec(t, 3, nil), clusterPending())
+
+	clusterAssertEqual(t, conditionsOf(status)["DeadPeers"], conditionState{domain.ConditionTrue, "DeadPeersFound"})
+	if !strings.Contains(conditionMessage(status, "DeadPeers"), "101") || !strings.Contains(conditionMessage(status, "DeadPeers"), "removeDeadPeers") {
+		t.Errorf("message %q", conditionMessage(status, "DeadPeers"))
+	}
+	clusterAssertEqual(t, len(qdrant.ShardOperations), 0)
+	clusterAssertEqual(t, len(qdrant.RemovedPeers), 0)
 }
 
 func TestDeadPeerWithTheOnlyCopyIsReportedNotRemoved(t *testing.T) {
