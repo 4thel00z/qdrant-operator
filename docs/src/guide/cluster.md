@@ -39,9 +39,15 @@ spec:
 `replicas > 1` with `cluster.enabled: false`, because a multi-pod StatefulSet
 of stand-alone nodes would not form a cluster. Scaling up adds pods that join
 through the p2p port. By default scaling down only lowers the StatefulSet's
-replica count: Qdrant does not move shards off a node by itself, and the
-operator flags shards that would be stranded in the `ScaleDownUnsafe`
-condition. Set `scaling.drainOnScaleDown: true` to have the operator move
+replica count, and Qdrant does not move shards off a node by itself. Before
+lowering it the operator checks whether any pod being removed holds the only
+replica of a shard. If one does, the scale-down is held back: `Progressing`
+turns `False` with reason `ScaleDownBlocked` naming the shards, a `Warning`
+event is recorded, and the check repeats on every pass, so the scale-down goes
+ahead once the shards have moved. To scale down anyway, annotate the cluster
+`qdrant.io/allow-unsafe-scale-down=true`; the shards on the removed pods are
+then unavailable until you scale back up, and the `ScaleDownUnsafe` condition
+names them. Set `scaling.drainOnScaleDown: true` to have the operator move
 every shard replica off the pods being removed (to the remaining peers with
 the fewest replicas), wait for the transfers, remove those peers from
 consensus and only then lower the count. A replica that is not `Active` and
@@ -62,11 +68,14 @@ than one, which spreads shards onto pods added by a scale-up. It issues at
 most one operation per collection and per peer at a time and reports progress
 in the `Rebalancing` condition.
 
-`scaling.removeDeadPeers: true` handles pods rebuilt on an empty volume: when
-every pod is ready and a peer is left over at the address of a pod that
-reports another peer id, the operator replicates its shards from Active
-replicas up to the collections' replication factor and then force-removes the
-dead peer (`DeadPeers` condition). A pod whose volume was lost does not get
+The operator looks for dead peers every minute: a peer left over at the
+address of a pod that reports another peer id, or beyond the replica count.
+It reports them in the `DeadPeers` condition, with reason `DeadPeersFound`,
+or `ShardsLost` when one holds the only copy of a shard. With
+`scaling.removeDeadPeers: true` it also repairs them, which handles pods
+rebuilt on an empty volume: when every pod is ready, the operator replicates
+a dead peer's shards from Active replicas up to the collections' replication
+factor and then force-removes the dead peer. A pod whose volume was lost does not get
 that far on its own: Qdrant refuses to join with "peer URI ... already used by
 peer N which still has shards" and the pod crash-loops. The operator reads
 that error from the pod's previous log and repairs peer N the same way, after

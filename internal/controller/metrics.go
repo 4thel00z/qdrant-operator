@@ -60,7 +60,7 @@ func NewMetrics(registerer prometheus.Registerer) (*Metrics, error) {
 		}, []string{"namespace", "name", "type", "status", "reason"}),
 		ScheduleCompleted: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "qdrant_operator_schedule_last_completed_backup_timestamp_seconds",
-			Help: "Completion time of the newest completed backup of a QdrantBackupSchedule",
+			Help: "Completion time of the newest completed backup of a QdrantBackupSchedule, or its creation time until one completes",
 		}, []string{"namespace", "name"}),
 		ResourceWaiting: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "qdrant_operator_resource_waiting",
@@ -125,13 +125,16 @@ func (m *Metrics) ForgetCluster(namespace, name string) {
 	m.ClusterCondition.DeletePartialMatch(prometheus.Labels{"namespace": namespace, "name": name})
 }
 
-// SetScheduleStatus exports the newest completed backup of an active schedule; a suspended schedule or one
-// without a completed backup has no series.
-func (m *Metrics) SetScheduleStatus(namespace, name string, status domain.BackupScheduleStatus) {
-	completed := status.LastCompleted()
-	if status.Phase == domain.ScheduleSuspended || completed.IsZero() {
+// SetScheduleStatus exports the newest completed backup of an active schedule, or the schedule's creation
+// time until one completes; a suspended schedule has no series.
+func (m *Metrics) SetScheduleStatus(namespace, name string, created time.Time, status domain.BackupScheduleStatus) {
+	if status.Phase == domain.ScheduleSuspended {
 		m.ScheduleCompleted.DeleteLabelValues(namespace, name)
 		return
+	}
+	completed := status.LastCompleted()
+	if completed.IsZero() {
+		completed = created
 	}
 	m.ScheduleCompleted.WithLabelValues(namespace, name).Set(float64(completed.Unix()))
 }

@@ -27,6 +27,7 @@ the reason and the thirty-second delay. Permanent failures write the phase
 | Pods `CrashLoopBackOff` | Qdrant rejects its configuration | Container logs; a typo under `config` ends up in `production.yaml` verbatim |
 | `Upgrading` for a long time | A rolling update is stuck on one pod | The StatefulSet waits for each pod to be ready before the next; fix that pod |
 | `version` changed but nothing rolls; `Progressing` is `False` with `VersionSkipBlocked` | The new version skips minor versions | Step one minor version at a time, or annotate `qdrant.io/allow-version-skip=true`; see [upgrades](./upgrades.md#upgrading-qdrant) |
+| `replicas` lowered but no pod goes away; `Progressing` is `False` with `ScaleDownBlocked` | A pod being removed holds the only replica of the shards the message names | Move those shards, set `scaling.drainOnScaleDown: true`, or annotate `qdrant.io/allow-unsafe-scale-down=true` to accept that they go unavailable; see [scaling](./cluster.md) |
 | `Running` and `Ready`, but requests to a collection fail; `ShardsAvailable` is `False` | A shard's only `Active` replica is on a pod that does not answer or was removed by a scale-down | The condition message names the shards; bring that pod back (scale back up, fix the pod), or recover the collection from a snapshot |
 
 Only `Pending`, `Upgrading` and `Running` are set by the operator; a Helm

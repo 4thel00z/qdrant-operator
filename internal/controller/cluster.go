@@ -58,6 +58,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 		return r.invalid(err)
 	}
 	spec.AllowVersionSkip = object.Annotations[domain.AllowVersionSkipAnnotation] == "true"
+	spec.AllowUnsafeScaleDown = object.Annotations[domain.AllowUnsafeScaleDownAnnotation] == "true"
 	now := r.Clock()
 	memory := r.memory.load(request.NamespacedName, now)
 	if r.applyDue(object, spec, current, memory, now) {
@@ -90,6 +91,7 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 		return ctrl.Result{}, ctx.Err()
 	}
 	var skip *usecases.VersionSkipError
+	var blocked *usecases.ScaleDownBlockedError
 	var pending *usecases.ScaleDownPendingError
 	var rolling *usecases.RolloutInProgressError
 	var release *usecases.ReleaseApplyError
@@ -97,6 +99,9 @@ func (r *ClusterReconciler) apply(ctx context.Context, key types.NamespacedName,
 	case errors.As(err, &skip):
 		r.Recorder.Eventf(object, nil, corev1.EventTypeWarning, usecases.VersionSkipBlocked, "Reconcile", "%s", skip.Message)
 		return r.writeAndRetry(ctx, object, &skip.Status, err, r.observeInterval(current.Phase))
+	case errors.As(err, &blocked):
+		r.Recorder.Eventf(object, nil, corev1.EventTypeWarning, usecases.ScaleDownBlocked, "Reconcile", "%s", blocked.Message)
+		return r.writeAndRetry(ctx, object, &blocked.Status, err, r.observeInterval(current.Phase))
 	case errors.As(err, &pending):
 		return r.writeAndRetry(ctx, object, &pending.Status, err, r.Timing.ScaleDownPoll)
 	case errors.As(err, &rolling):
@@ -177,7 +182,7 @@ func (r *ClusterReconciler) failed(ctx context.Context, err error) (ctrl.Result,
 }
 
 func (r *ClusterReconciler) recoverPeers(ctx context.Context, key types.NamespacedName, spec domain.ClusterSpec, status domain.ClusterStatus, memory clusterMemory, now time.Time) (domain.ClusterStatus, error) {
-	if spec.Scaling.RemoveDeadPeers && now.Sub(memory.lastRecover) >= r.Timing.PeerRecovery {
+	if now.Sub(memory.lastRecover) >= r.Timing.PeerRecovery {
 		memory.lastRecover = now
 		r.memory.store(key, memory)
 		recovered, err := usecases.RecoverDeadPeers{Qdrant: r.Qdrant, Kubernetes: r.Kubernetes, Clock: r.Clock}.Execute(ctx, spec, status)
@@ -203,9 +208,7 @@ func (r *ClusterReconciler) nextPass(spec domain.ClusterSpec, status domain.Clus
 	if usecases.IsApplyFailed(status.Conditions) {
 		next = min(next, r.Timing.HelmRetry-now.Sub(memory.lastApply))
 	}
-	if spec.Scaling.RemoveDeadPeers {
-		next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRecover))
-	}
+	next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRecover))
 	if spec.Scaling.Rebalance {
 		next = min(next, r.Timing.PeerRecovery-now.Sub(memory.lastRebalance))
 	}

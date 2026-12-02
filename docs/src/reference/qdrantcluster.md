@@ -54,7 +54,7 @@ the qdrant chart, named `qdrant-<name>`.
 | `minReadySeconds` | `0` | Wait after a pod is Ready before the rolling update continues |
 | `rollout.strategy` | `ShardHealth` | `ShardHealth`: the operator restarts one pod at a time and only while every shard replica is Active; `Readiness`: plain StatefulSet RollingUpdate |
 | `scaling.drainOnScaleDown` | `false` | Move shards off pods before removing them |
-| `scaling.removeDeadPeers` | `false` | Restore replicas and remove peers left by rebuilt pods |
+| `scaling.removeDeadPeers` | `false` | Restore replicas and remove peers left by rebuilt pods; without it dead peers are only reported in the `DeadPeers` condition |
 | `scaling.rebalance` | `false` | Bring each collection to its replication factor and spread replicas evenly over the peers |
 | `config` | `{}` | Merged over the operator's entries into the chart's `config`, Qdrant's `production.yaml` |
 
@@ -75,8 +75,9 @@ cannot change (the size rules use CEL `quantity()`, Kubernetes 1.29 or newer); `
 | `version` | `spec.version` as last applied |
 | `helmRelease` | `qdrant-<name>` |
 | `endpoint` | `http(s)://qdrant-<name>.<namespace>.svc.cluster.local:6333` |
-| `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready, `False` with `VersionSkipBlocked` when `version` skips minor versions (override with the annotation `qdrant.io/allow-version-skip: "true"`) |
+| `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready, `False` with `VersionSkipBlocked` when `version` skips minor versions (override with the annotation `qdrant.io/allow-version-skip: "true"`), `False` with `ScaleDownBlocked` when a scale-down would remove the only replica of a shard (override with the annotation `qdrant.io/allow-unsafe-scale-down: "true"`) |
 | `conditions[Ready]` | `AllReplicasReady` or `ReplicasNotReady`, message `n/m replicas ready` |
+| `conditions[DeadPeers]` | Checked every minute: `False` with `NoDeadPeers` or `DeadPeersRemoved`; `True` with `DeadPeersFound` (without `scaling.removeDeadPeers`), `RestoringReplicas` or `ShardsLost` |
 | `conditions[ShardsAvailable]` | `AllShardsAvailable`, or `False` with `ShardsUnavailable` and the shards (`collection/shard`) that have no `Active` replica on a pod that answers; distributed clusters only |
 | `observedGeneration` | Spec generation the last apply reflects |
 
