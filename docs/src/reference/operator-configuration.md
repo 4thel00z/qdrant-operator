@@ -192,8 +192,9 @@ Grafana sidecar of kube-prometheus-stack. Change `grafanaDashboard.labels` if yo
 another label, and set `grafanaDashboard.annotations` (for example `grafana_folder`) to pick a
 folder. The JSON is also in the chart under `dashboards/qdrant-operator.json` for importing by hand.
 
-It shows the operator's scrape targets, cluster phases and conditions, resources waiting for a
-dependency, the age of each schedule's newest completed backup, finished operations and their
+It shows the operator's scrape targets, cluster phases, the clusters and conditions an alert
+fires on (a cluster not Running, or a condition such as `ShardsAvailable=False` or
+`DeadPeers=True`), resources waiting for a dependency, the age of each schedule's newest completed backup, finished operations and their
 duration, and reconcile errors. The data source, the operator's `job` and the resource
 `namespace` are dashboard variables. Like the alerts, it filters on the resource `namespace`
 label, so it needs the scrape to keep it (see [Alerts](#alerts)).

@@ -2,7 +2,9 @@ package chart_test
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -103,6 +105,38 @@ func TestEveryDashboardPanelQueriesSeriesTheOperatorExports(t *testing.T) {
 		for _, series := range operatorSeries.FindAllString(variable.Definition, -1) {
 			if !slices.Contains(exported, series) {
 				t.Errorf("variable %q queries %s, which the operator does not export", variable.Name, series)
+			}
+		}
+	}
+}
+
+var conditionSelector = regexp.MustCompile(`qdrant_operator_cluster_condition\{([^}]*)\}`)
+
+func panelQueries(t *testing.T, title string) string {
+	t.Helper()
+	for _, panel := range dashboard(t).Panels {
+		if panel.Title != title {
+			continue
+		}
+		queries := []string{}
+		for _, target := range panel.Targets {
+			queries = append(queries, target.Expr)
+		}
+		return strings.Join(queries, "\n")
+	}
+	t.Fatalf("no panel %q", title)
+	return ""
+}
+
+func TestDashboardListsEveryConditionAnAlertFiresOn(t *testing.T) {
+	for _, title := range []string{"Clusters needing attention", "Cluster conditions needing attention"} {
+		queries := panelQueries(t, title)
+		for alert, expr := range alerts(t, "prometheusRule.enabled=true") {
+			for _, match := range conditionSelector.FindAllStringSubmatch(expr, -1) {
+				want := `qdrant_operator_cluster_condition{namespace=~"$namespace", ` + match[1] + `} == 1`
+				if !strings.Contains(queries, want) {
+					t.Errorf("panel %q misses %s from %s", title, want, alert)
+				}
 			}
 		}
 	}
