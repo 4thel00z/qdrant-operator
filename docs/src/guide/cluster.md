@@ -73,6 +73,14 @@ that error from the pod's previous log and repairs peer N the same way, after
 which the pod joins. A peer is never called dead because its pod is merely
 unreachable or crashing for another reason.
 
+`Ready` counts ready pods; it does not say whether every shard can be served.
+On every observe pass the operator asks each pod for its peer id, lists the
+shards of every collection on one pod that answers, and sets the
+`ShardsAvailable` condition. A shard counts as available only when it has an
+`Active` replica on a peer whose pod answers: Qdrant keeps reporting a
+replica on a removed or silent peer as `Active`, so the replica state alone
+does not tell. When no pod answers the condition keeps its last value.
+
 ## Deletion
 
 Deleting a `QdrantCluster` uninstalls the Helm release. The PersistentVolumeClaims

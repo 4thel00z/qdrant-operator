@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,22 +18,43 @@ import (
 	"github.com/4thel00z/qdrant-operator/internal/controller"
 	"github.com/4thel00z/qdrant-operator/internal/domain"
 	"github.com/4thel00z/qdrant-operator/internal/fakes"
+	"github.com/4thel00z/qdrant-operator/internal/ports"
 )
 
 const peerPods = 3
 
 type peerQdrant struct {
 	*fakes.Qdrant
-	mu          sync.Mutex
-	operations  []domain.ShardOperation
-	removed     []fakes.RemovedPeer
-	collections atomic.Int64
+	mu         sync.Mutex
+	operations []domain.ShardOperation
+	removed    []fakes.RemovedPeer
+	silenced   []string
+	held       bool
+}
+
+func (q *peerQdrant) ClusterTopology(ctx context.Context, node domain.QdrantNode) (domain.ClusterTopology, error) {
+	q.mu.Lock()
+	silent := slices.Contains(q.silenced, node.URL)
+	q.mu.Unlock()
+	if silent {
+		return domain.ClusterTopology{}, fmt.Errorf("%s: %w", node.URL, ports.ErrUnreachable)
+	}
+	return q.Qdrant.ClusterTopology(ctx, node)
+}
+
+func (q *peerQdrant) silence(url string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.silenced = append(q.silenced, url)
 }
 
 func (q *peerQdrant) ApplyShardOperation(ctx context.Context, node domain.QdrantNode, operation domain.ShardOperation) error {
 	q.mu.Lock()
 	q.operations = append(q.operations, operation)
 	q.mu.Unlock()
+	if q.held {
+		return nil
+	}
 	return q.Qdrant.ApplyShardOperation(ctx, node, operation)
 }
 
@@ -46,11 +66,6 @@ func (q *peerQdrant) RemovePeer(ctx context.Context, node domain.QdrantNode, pee
 	q.removed = append(q.removed, fakes.RemovedPeer{PeerID: peerID, Force: force})
 	q.mu.Unlock()
 	return nil
-}
-
-func (q *peerQdrant) ListCollections(ctx context.Context, node domain.QdrantNode) ([]string, error) {
-	q.collections.Add(1)
-	return q.Qdrant.ListCollections(ctx, node)
 }
 
 func (q *peerQdrant) shardOperations() []domain.ShardOperation {
@@ -313,27 +328,24 @@ func TestClusterControllerChecksAPendingClusterAtThePendingInterval(t *testing.T
 }
 
 func TestClusterControllerThrottlesRebalancingToThePeerRecoveryInterval(t *testing.T) {
-	qdrant := &peerQdrant{Qdrant: fakes.NewQdrant()}
+	qdrant := &peerQdrant{Qdrant: fakes.NewQdrant(), held: true}
 	register := func(manager ctrl.Manager, deps controller.Dependencies) error {
 		deps.Timing.ClusterObserve = 200 * time.Millisecond
 		deps.Timing.PeerRecovery = 2 * time.Second
 		return registerPeerClusters(qdrant)(manager, deps)
 	}
-	w := startWorld(t, func(w *world) { evenShards(w, qdrant.Qdrant) }, register)
+	w := startWorld(t, func(w *world) { lopsidedShards(w, qdrant.Qdrant) }, register)
 	settledStatefulSet(t, w)
 	create(t, w, clusterObject("db", peerClusterSpec(qdrantv1alpha1.ClusterScaling{Rebalance: enabled()})))
 	eventually(t, func() (bool, string) {
-		return qdrant.collections.Load() > 0, "no rebalance run yet"
+		return len(qdrant.shardOperations()) > 0, "no rebalance run yet"
 	})
 
 	window := 5 * time.Second
-	before := qdrant.collections.Load()
+	before := len(qdrant.shardOperations())
 	time.Sleep(window)
-	runs := qdrant.collections.Load() - before
-	if runs < 1 || runs > 3 {
-		t.Errorf("%d rebalance runs in %s with a 200ms requeue and a 2s throttle, want 1 to 3", runs, window)
-	}
-	if operations := qdrant.shardOperations(); len(operations) != 0 {
-		t.Errorf("operations on a balanced cluster: %+v", operations)
+	moves := len(qdrant.shardOperations()) - before
+	if moves < 1 || moves > 7 {
+		t.Errorf("%d moves in %s with a 200ms requeue and a 2s throttle, want 1 to 3 rebalance runs of 2 moves each", moves, window)
 	}
 }

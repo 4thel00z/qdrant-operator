@@ -77,6 +77,7 @@ cannot change (the size rules use CEL `quantity()`, Kubernetes 1.29 or newer); `
 | `endpoint` | `http(s)://qdrant-<name>.<namespace>.svc.cluster.local:6333` |
 | `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready, `False` with `VersionSkipBlocked` when `version` skips minor versions (override with the annotation `qdrant.io/allow-version-skip: "true"`) |
 | `conditions[Ready]` | `AllReplicasReady` or `ReplicasNotReady`, message `n/m replicas ready` |
+| `conditions[ShardsAvailable]` | `AllShardsAvailable`, or `False` with `ShardsUnavailable` and the shards (`collection/shard`) that have no `Active` replica on a pod that answers; distributed clusters only |
 | `observedGeneration` | Spec generation the last apply reflects |
 
 ## Behavior

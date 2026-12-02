@@ -147,6 +147,10 @@ func (r *ClusterReconciler) observe(ctx context.Context, key types.NamespacedNam
 	if err != nil {
 		return r.failed(ctx, err)
 	}
+	result, err = usecases.CheckShardAvailability{Qdrant: r.Qdrant, Kubernetes: r.Kubernetes, Clock: r.Clock}.Execute(ctx, spec, result)
+	if err != nil {
+		return r.failed(ctx, err)
+	}
 	r.Metrics.SetClusterStatus(spec.Namespace, spec.Name, result)
 	result, peerErr := r.recoverPeers(ctx, key, spec, result, memory, now)
 	if Interrupted(ctx) {

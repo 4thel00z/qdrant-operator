@@ -159,6 +159,7 @@ prometheus-operator CRDs; set `prometheusRule.labels` to whatever your Prometheu
 | `QdrantClusterVersionSkipBlocked` | info | A version change is held back because it skips minor versions |
 | `QdrantClusterScaleDownUnsafe` | warning | A scale-down without `drainOnScaleDown` removed pods holding shard replicas, for 5 minutes; clears once no replica is on a peer beyond the replica count |
 | `QdrantClusterDeadPeers` | warning | `DeadPeers=True` for 30 minutes; the `reason` label tells `ShardsLost` from `RestoringReplicas` |
+| `QdrantClusterShardsUnavailable` | critical | `ShardsAvailable=False` for 5 minutes: a shard has no `Active` replica on a pod that answers |
 | `QdrantOperationFailed` | warning | A backup, restore or migration failed in the last hour |
 | `QdrantResourceWaiting` | warning | A resource waits for a missing, unready or unreachable dependency for 30 minutes |
 | `QdrantBackupScheduleStale` | warning | A schedule's newest completed backup is older than `prometheusRule.backupMaxAgeHours` (26) |

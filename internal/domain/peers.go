@@ -504,3 +504,20 @@ func NextBalancingMove(shards CollectionShards, load map[uint64]int, idle map[ui
 	}
 	return ShardOperation{}, false
 }
+
+// UnavailableShards lists the shards of a survey with no Active replica on one of the running peers.
+func UnavailableShards(survey []CollectionShards, running []uint64) []ShardLoss {
+	unavailable := []ShardLoss{}
+	for _, collection := range survey {
+		for _, shardID := range collection.ShardIDs() {
+			served := slices.ContainsFunc(collection.Holders(shardID), func(replica Replica) bool {
+				return replica.State == ShardActive && slices.Contains(running, replica.PeerID)
+			})
+			if served {
+				continue
+			}
+			unavailable = append(unavailable, ShardLoss{Collection: collection.Collection, ShardID: shardID})
+		}
+	}
+	return unavailable
+}
