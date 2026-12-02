@@ -187,7 +187,7 @@ func TestRebalanceEvensOutReplicasLeftUnevenByARestore(t *testing.T) {
 	kubernetes := clusterKubernetes()
 	settledStatefulSet(kubernetes, 3)
 	qdrant := peeredQdrant(3)
-	qdrant.ReplicationFactors["docs"] = 2
+	qdrant.Factors["docs"] = 2
 	qdrant.Replicas["docs"] = []domain.Replica{
 		{ShardID: 0, PeerID: 100, State: domain.ShardActive},
 		{ShardID: 0, PeerID: 102, State: domain.ShardActive},

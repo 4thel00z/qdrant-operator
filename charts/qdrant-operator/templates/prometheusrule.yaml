@@ -77,6 +77,14 @@ spec:
           annotations:
             summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has dead peers ({{ $labels.reason }})`}}
             description: {{`A peer no pod answers for is still a cluster member. ShardsLost means its replicas have no healthy copy; DeadPeersFound means scaling.removeDeadPeers is off, so the operator does not repair it.`}}
+        - alert: QdrantClusterShardsUnavailable
+          expr: max by (namespace, name) (qdrant_operator_cluster_condition{type="ShardsAvailable", status="False"}) == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{`QdrantCluster {{ $labels.namespace }}/{{ $labels.name }} has shards no running pod serves`}}
+            description: {{`Reads and writes to these shards fail; the ShardsAvailable condition message names them. Bring back the pod that holds them, or recover the collection from a snapshot.`}}
     - name: qdrant-operator.operations
       rules:
         - alert: QdrantOperationFailed

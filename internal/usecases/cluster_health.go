@@ -44,12 +44,17 @@ func SurveyCollections(ctx context.Context, qdrant ports.Qdrant, node domain.Qdr
 	if err != nil {
 		return nil, fmt.Errorf("list collections: %w", err)
 	}
+	factors, err := qdrant.ReplicationFactors(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("replication factors: %w", err)
+	}
 	survey := make([]domain.CollectionShards, 0, len(names))
 	for _, name := range names {
 		shards, err := qdrant.CollectionShards(ctx, node, name)
 		if err != nil {
 			return nil, fmt.Errorf("collection %s shards: %w", name, err)
 		}
+		shards.ReplicationFactor = max(factors[name], 1)
 		survey = append(survey, shards)
 	}
 	return survey, nil

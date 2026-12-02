@@ -78,6 +78,7 @@ cannot change (the size rules use CEL `quantity()`, Kubernetes 1.29 or newer); `
 | `conditions[Progressing]` | `HelmReleaseApplied` after each apply, `RolloutComplete` once ready, `False` with `VersionSkipBlocked` when `version` skips minor versions (override with the annotation `qdrant.io/allow-version-skip: "true"`), `False` with `ScaleDownBlocked` when a scale-down would remove the only replica of a shard (override with the annotation `qdrant.io/allow-unsafe-scale-down: "true"`) |
 | `conditions[Ready]` | `AllReplicasReady` or `ReplicasNotReady`, message `n/m replicas ready` |
 | `conditions[DeadPeers]` | Checked every minute: `False` with `NoDeadPeers` or `DeadPeersRemoved`; `True` with `DeadPeersFound` (without `scaling.removeDeadPeers`), `RestoringReplicas` or `ShardsLost` |
+| `conditions[ShardsAvailable]` | `AllShardsAvailable`, or `False` with `ShardsUnavailable` and the shards (`collection/shard`) that have no `Active` replica on a pod that answers; distributed clusters only |
 | `observedGeneration` | Spec generation the last apply reflects |
 
 ## Behavior

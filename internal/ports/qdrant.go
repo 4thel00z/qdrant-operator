@@ -90,7 +90,12 @@ type Qdrant interface {
 	// ClusterTopology is the node's own peer id and every peer it knows, sorted by peer id.
 	ClusterTopology(ctx context.Context, node domain.QdrantNode) (domain.ClusterTopology, error)
 
+	// CollectionShards leaves ReplicationFactor unset; ReplicationFactors has it.
 	CollectionShards(ctx context.Context, node domain.QdrantNode, collection string) (domain.CollectionShards, error)
+
+	// ReplicationFactors maps each collection the node knows to its replication factor. It reads the node's own
+	// state, so it answers while a shard is unreachable, unlike collection info.
+	ReplicationFactors(ctx context.Context, node domain.QdrantNode) (map[string]int, error)
 
 	ApplyShardOperation(ctx context.Context, node domain.QdrantNode, operation domain.ShardOperation) error
 

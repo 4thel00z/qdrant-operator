@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 
@@ -58,16 +59,6 @@ func (c *Client) CollectionShards(ctx context.Context, node domain.QdrantNode, c
 	if err != nil {
 		return domain.CollectionShards{}, err
 	}
-	info, err := call[struct {
-		Config struct {
-			Params struct {
-				ReplicationFactor *int `json:"replication_factor"`
-			} `json:"params"`
-		} `json:"config"`
-	}](ctx, c.plain(node, http.MethodGet, route("collections", collection)))
-	if err != nil {
-		return domain.CollectionShards{}, err
-	}
 	replicas := make([]domain.Replica, 0, len(cluster.LocalShards)+len(cluster.RemoteShards))
 	for _, shard := range cluster.LocalShards {
 		replicas = append(replicas, domain.Replica{ShardID: shard.ShardID, PeerID: cluster.PeerID, State: shard.State})
@@ -75,16 +66,39 @@ func (c *Client) CollectionShards(ctx context.Context, node domain.QdrantNode, c
 	for _, shard := range cluster.RemoteShards {
 		replicas = append(replicas, domain.Replica{ShardID: shard.ShardID, PeerID: shard.PeerID, State: shard.State})
 	}
-	replicationFactor := 1
-	if info.Config.Params.ReplicationFactor != nil {
-		replicationFactor = *info.Config.Params.ReplicationFactor
-	}
 	return domain.CollectionShards{
-		Collection:        collection,
-		Replicas:          replicas,
-		ReplicationFactor: replicationFactor,
-		Transfers:         len(cluster.ShardTransfers) + len(cluster.ReshardingOperations),
+		Collection: collection,
+		Replicas:   replicas,
+		Transfers:  len(cluster.ShardTransfers) + len(cluster.ReshardingOperations),
 	}, nil
+}
+
+func (c *Client) ReplicationFactors(ctx context.Context, node domain.QdrantNode) (map[string]int, error) {
+	r := c.plain(node, http.MethodGet, route("telemetry"))
+	r.query = url.Values{"details_level": {"2"}}
+	telemetry, err := call[struct {
+		Collections struct {
+			Collections []struct {
+				ID     string `json:"id"`
+				Config struct {
+					Params struct {
+						ReplicationFactor *int `json:"replication_factor"`
+					} `json:"params"`
+				} `json:"config"`
+			} `json:"collections"`
+		} `json:"collections"`
+	}](ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	factors := make(map[string]int, len(telemetry.Collections.Collections))
+	for _, collection := range telemetry.Collections.Collections {
+		factors[collection.ID] = 1
+		if collection.Config.Params.ReplicationFactor != nil {
+			factors[collection.ID] = *collection.Config.Params.ReplicationFactor
+		}
+	}
+	return factors, nil
 }
 
 func (c *Client) ApplyShardOperation(ctx context.Context, node domain.QdrantNode, operation domain.ShardOperation) error {
