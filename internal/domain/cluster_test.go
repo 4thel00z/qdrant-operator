@@ -1,7 +1,9 @@
 package domain_test
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,7 +102,7 @@ func TestAPIKeyRefPrefersTheUserSecret(t *testing.T) {
 		t.Errorf("no key configured, got %v", ref)
 	}
 	cluster.APIKey.AutoGenerate = true
-	if ref := cluster.APIKeyRef(); ref == nil || ref.Name != "qdrant-demo-apikey" {
+	if ref := cluster.APIKeyRef(); ref == nil || ref.Name != "qdrant-demo-generated-keys" {
 		t.Errorf("generated ref: %v", ref)
 	}
 	if keys := cluster.GeneratedKeys(); !reflect.DeepEqual(keys, []string{"api-key"}) {
@@ -154,5 +156,55 @@ func TestValuesDigestIgnoresKeyOrder(t *testing.T) {
 	}
 	if other == first {
 		t.Error("chart version is not part of the digest")
+	}
+}
+
+func TestIndexingTimeoutMessageHandlesJSONNumber(t *testing.T) {
+	spec := domain.RestoreSpec{IndexingTimeout: time.Minute}
+	info := domain.JSON{
+		"status": "yellow",
+		"config": domain.JSON{
+			"optimizer_config": domain.JSON{
+				"indexing_threshold": json.Number("0"),
+			},
+		},
+	}
+	msg := domain.IndexingTimeoutMessage(spec, "docs", info)
+	if !strings.Contains(msg, "indexing is disabled") {
+		t.Errorf("want indexing-disabled warning for json.Number(0), got %q", msg)
+	}
+	enabled := domain.JSON{
+		"status": "yellow",
+		"config": domain.JSON{
+			"optimizer_config": domain.JSON{
+				"indexing_threshold": json.Number("20000"),
+			},
+		},
+	}
+	if msg := domain.IndexingTimeoutMessage(spec, "docs", enabled); strings.Contains(msg, "indexing is disabled") {
+		t.Errorf("unexpected indexing-disabled warning for threshold 20000: %q", msg)
+	}
+}
+
+func TestPeerOrdinalParsesHeadlessURI(t *testing.T) {
+	type want struct {
+		ordinal int
+		ok      bool
+	}
+	cases := map[string]struct {
+		release string
+		want    want
+	}{
+		"http://qdrant-demo-0.qdrant-demo-headless.search.svc.cluster.local:6335/": {"qdrant-demo", want{0, true}},
+		"https://qdrant-my-db-12.qdrant-my-db-headless.ns.svc:6335":                {"qdrant-my-db", want{12, true}},
+		"http://qdrant-other-2.qdrant-other-headless.ns.svc:6335/":                 {"qdrant-demo", want{0, false}},
+		"http://10.0.0.1:6335/": {"qdrant-demo", want{0, false}},
+		"not-a-uri":             {"qdrant-demo", want{0, false}},
+	}
+	for uri, tc := range cases {
+		got, ok := (domain.Peer{URI: uri}).Ordinal(tc.release)
+		if got != tc.want.ordinal || ok != tc.want.ok {
+			t.Errorf("Ordinal(%q, %q) = (%d, %v), want (%d, %v)", uri, tc.release, got, ok, tc.want.ordinal, tc.want.ok)
+		}
 	}
 }

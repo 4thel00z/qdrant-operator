@@ -41,7 +41,7 @@ thirty seconds.
 
 ## Connect
 
-The chart generated a Secret named `qdrant-my-qdrant-apikey` with the key
+The operator generated a Secret named `qdrant-my-qdrant-generated-keys` with the key
 `api-key`. The Service address is in the status:
 
 ```sh

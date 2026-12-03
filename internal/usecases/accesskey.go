@@ -35,12 +35,11 @@ func (i IssueAccessKey) Execute(ctx context.Context, spec domain.AccessKeySpec, 
 	if !cluster.APIKey.JWTRbac {
 		return blockedAccessKey(current, generation, "JwtRbacDisabled", "cluster spec.apiKey.jwtRbac is false", now), nil
 	}
-	signingKeyRef := cluster.APIKeyRef()
-	if signingKeyRef == nil {
+	if cluster.APIKeyRef() == nil {
 		return blockedAccessKey(current, generation, "ApiKeyMissing", "cluster has no apiKey", now), nil
 	}
 
-	apiKey, err := i.Kubernetes.SecretValue(ctx, *signingKeyRef)
+	apiKey, err := ResolveCluster{Kubernetes: i.Kubernetes}.APIKey(ctx, cluster)
 	if err != nil {
 		return domain.AccessKeyStatus{}, err
 	}

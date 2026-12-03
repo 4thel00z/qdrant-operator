@@ -177,3 +177,34 @@ func TestIssueAccessKeyRefusesToOverwriteAForeignSecret(t *testing.T) {
 		t.Errorf("secret overwritten: %v", f.kubernetes.Secrets[collectionFixtureNS+"/app-token"])
 	}
 }
+
+func TestIssueAccessKeyReadsGeneratedKeysSecretAndFallsBackToLegacyChartSecret(t *testing.T) {
+	ctx := context.Background()
+	now := collectionFixtureNow
+
+	// Primary path: autoGenerate: true reads qdrant-db-generated-keys.
+	f := newCollectionFixture()
+	f.kubernetes.PutResource(collectionClusterBody("db", 2, domain.JSON{"apiKey": domain.JSON{"jwtRbac": true, "autoGenerate": true}}))
+	f.kubernetes.Secrets[collectionFixtureNS+"/qdrant-db-generated-keys"] = map[string]string{"api-key": "generated-secret"}
+	status, err := accessKeyUseCase(f).Execute(ctx, accessKeySpec(t, nil), 1, accessKeyPending(), accessKeyOwner(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != domain.AccessKeyReady {
+		t.Fatalf("generated-keys path phase: %+v", status)
+	}
+	accessKeyDecode(t, f.kubernetes.Secrets[collectionFixtureNS+"/app-token"]["token"], "generated-secret")
+
+	// Fallback path: upgraded cluster before first reconcile still holds key in qdrant-db-apikey.
+	legacy := newCollectionFixture()
+	legacy.kubernetes.PutResource(collectionClusterBody("db", 2, domain.JSON{"apiKey": domain.JSON{"jwtRbac": true, "autoGenerate": true}}))
+	legacy.kubernetes.Secrets[collectionFixtureNS+"/qdrant-db-apikey"] = map[string]string{"api-key": "legacy-secret"}
+	status, err = accessKeyUseCase(legacy).Execute(ctx, accessKeySpec(t, nil), 1, accessKeyPending(), accessKeyOwner(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != domain.AccessKeyReady {
+		t.Fatalf("legacy fallback phase: %+v", status)
+	}
+	accessKeyDecode(t, legacy.kubernetes.Secrets[collectionFixtureNS+"/app-token"]["token"], "legacy-secret")
+}

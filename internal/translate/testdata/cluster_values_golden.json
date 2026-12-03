@@ -965,7 +965,7 @@
       "outputs": {
         "api_key_ref": {
           "key": "api-key",
-          "name": "qdrant-demo-apikey",
+          "name": "qdrant-demo-generated-keys",
           "namespace": "search"
         },
         "claim_sizes": {
