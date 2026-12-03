@@ -244,3 +244,25 @@ func TestScheduleRetentionDeletesTheVolumeSnapshotsOfPrunedBackups(t *testing.T)
 		t.Errorf("snapshots %v", keys)
 	}
 }
+
+func TestScheduleIsIdempotentWhenSlotBackupAlreadyExists(t *testing.T) {
+	ctx := context.Background()
+	world := newBackupWorld()
+	spec := scheduleSpecOf(t, domain.JSON{"concurrencyPolicy": "Replace"})
+	owner := scheduleOwner(backupTestNow.Add(-24 * time.Hour))
+	slot := time.Date(2026, 9, 23, 2, 0, 0, 0, time.UTC)
+	slotName := spec.BackupName(slot)
+	// Simulate a crash after creating the slot's backup but before writing lastScheduleTime.
+	world.kubernetes.PutResource(scheduledBackup(slotName, slot, domain.JSON{"phase": "InProgress"}))
+
+	status, err := world.processSchedule().Execute(ctx, spec, domain.BackupScheduleStatus{Phase: domain.ScheduleActive}, owner, backupTestNow)
+	if err != nil {
+		t.Fatalf("want idempotent reconcile when slot backup exists, got %v", err)
+	}
+	if !status.LastScheduleTime.Equal(slot) {
+		t.Errorf("lastScheduleTime %v, want %v", status.LastScheduleTime, slot)
+	}
+	if len(world.kubernetes.Deleted) != 0 {
+		t.Errorf("slot's own backup should not be deleted under Replace, deleted: %v", world.kubernetes.Deleted)
+	}
+}

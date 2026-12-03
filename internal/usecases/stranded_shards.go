@@ -24,7 +24,7 @@ func (c CheckStrandedShards) Execute(ctx context.Context, spec domain.ClusterSpe
 	if err != nil || len(connection.Nodes) == 0 {
 		return current, nil
 	}
-	stranded, err := strandedShards(ctx, c.Qdrant, spec, connection.Nodes[0])
+	stranded, err := strandedShardsFromAny(ctx, c.Qdrant, spec, connection.Nodes)
 	if err != nil || len(stranded) > 0 {
 		return current, nil
 	}

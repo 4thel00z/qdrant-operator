@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 const ShardActive = "Active"
@@ -24,19 +25,17 @@ type Peer struct {
 
 // Ordinal is the StatefulSet ordinal when the peer is a pod of this release.
 func (p Peer) Ordinal(release string) (int, bool) {
-	pattern, err := regexp.Compile("//" + regexp.QuoteMeta(release) + "-([0-9]+)\\.")
-	if err != nil {
+	prefix := "//" + release + "-"
+	start := strings.Index(p.URI, prefix)
+	if start < 0 {
 		return 0, false
 	}
-	match := pattern.FindStringSubmatch(p.URI)
-	if match == nil {
+	rest := p.URI[start+len(prefix):]
+	dot := strings.IndexByte(rest, '.')
+	if dot <= 0 {
 		return 0, false
 	}
-	ordinal, err := strconv.Atoi(match[1])
-	if err != nil {
-		return 0, false
-	}
-	return ordinal, true
+	return podOrdinal("", rest[:dot])
 }
 
 // ClusterTopology is what one node reports on GET /cluster: its own peer id and every peer it knows.

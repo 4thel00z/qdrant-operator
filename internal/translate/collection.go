@@ -3,6 +3,7 @@ package translate
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -188,15 +189,26 @@ func CollectionStatusToAPI(status domain.CollectionStatus) qdrantv1alpha1.Qdrant
 }
 
 func collectionShardKeyToAPI(key any) intstr.IntOrString {
-	if number, ok := key.(int); ok {
-		return intstr.FromInt32(int32(number))
-	}
-	if number, ok := key.(float64); ok {
-		return intstr.FromInt32(int32(number))
-	}
-	if number, ok := key.(json.Number); ok {
+	switch number := key.(type) {
+	case int:
+		if number >= math.MinInt32 && number <= math.MaxInt32 {
+			return intstr.FromInt32(int32(number))
+		}
+	case int64:
+		if number >= math.MinInt32 && number <= math.MaxInt32 {
+			return intstr.FromInt32(int32(number))
+		}
+	case uint64:
+		if number <= math.MaxInt32 {
+			return intstr.FromInt32(int32(number))
+		}
+	case float64:
+		if number >= math.MinInt32 && number <= math.MaxInt32 && number == math.Trunc(number) {
+			return intstr.FromInt32(int32(number))
+		}
+	case json.Number:
 		value, err := number.Int64()
-		if err == nil {
+		if err == nil && value >= math.MinInt32 && value <= math.MaxInt32 {
 			return intstr.FromInt32(int32(value))
 		}
 	}

@@ -69,6 +69,7 @@ func (c CollectionSpec) Observe(
 		SegmentsCount:       jsonInt64(info["segments_count"]),
 		PayloadIndexes:      current.PayloadIndexes,
 		Aliases:             current.Aliases,
+		ShardKeys:           current.ShardKeys,
 		AppliedFields:       current.AppliedFields,
 		Conditions:          SetCondition(current.Conditions, condition),
 	}

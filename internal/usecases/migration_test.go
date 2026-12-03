@@ -603,3 +603,27 @@ func TestMigrationChecksVectorLayoutAndEnsuresIndexesOnExistingTargets(t *testin
 		t.Errorf("wide was upserted: %v", got)
 	}
 }
+
+func TestMigrationHandlesLargeUint64ShardKey(t *testing.T) {
+	f := newCollectionFixture()
+	f.routeTarget()
+	const largeKey uint64 = 1<<63 + 42
+	custom := domain.JSON{"vectors": migrationVectors(2), "sharding_method": "custom"}
+	f.qdrant.AddCollection(migrationSource(), "bigkeys", 0, custom)
+	f.qdrant.Collections[migrationSource()]["bigkeys"]["shard_keys"] = []any{json.Number(fmt.Sprintf("%d", largeKey))}
+	point := migrationPoints(1)[0]
+	point.Payload = json.RawMessage(fmt.Sprintf(`{"tenant":%d}`, largeKey))
+	f.qdrant.AddPoints(migrationSource(), "bigkeys", []domain.Point{point})
+
+	status := f.run(t, migrationSpec(t, domain.JSON{
+		"collections": []any{"bigkeys"},
+		"target":      domain.JSON{"shardKeyField": "tenant"},
+	}), migrationFresh)
+
+	if status.Phase != domain.MigrationCompleted {
+		t.Fatalf("phase %s (%s)", status.Phase, status.Error)
+	}
+	if len(f.qdrant.Upserts) != 1 || f.qdrant.Upserts[0].ShardKey.Kind != domain.ShardKeyNumber || f.qdrant.Upserts[0].ShardKey.Number != largeKey {
+		t.Fatalf("upserts: %+v", f.qdrant.Upserts)
+	}
+}

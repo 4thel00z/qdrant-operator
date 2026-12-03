@@ -3099,7 +3099,10 @@
           ],
           "phase": "Ready",
           "pointsCount": 12,
-          "segmentsCount": 2
+          "segmentsCount": 2,
+          "shardKeys": [
+            "eu"
+          ]
         },
         "shard_key_bodies": [],
         "single_unnamed": true

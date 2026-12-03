@@ -121,15 +121,8 @@ func IndexingTimeoutMessage(spec RestoreSpec, collection string, info JSON) stri
 }
 
 func optimizerDisabled(value any) bool {
-	switch number := value.(type) {
-	case int:
-		return number == 0
-	case int64:
-		return number == 0
-	case float64:
-		return number == 0
-	}
-	return false
+	number, ok := jsonNumber(value)
+	return ok && number == 0
 }
 
 // RestoreClaimBody is the PVC of a pod's data volume, filled from its VolumeSnapshot and named so the StatefulSet adopts it.

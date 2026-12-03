@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/4thel00z/qdrant-operator/internal/domain"
@@ -382,11 +383,11 @@ func migrationShardKey(value any) (domain.PointShardKey, bool) {
 	case float64:
 		return migrationSignedShardKey(int64(typed))
 	case json.Number:
-		parsed, err := typed.Int64()
+		parsed, err := strconv.ParseUint(typed.String(), 10, 64)
 		if err != nil {
 			return domain.PointShardKey{}, false
 		}
-		return migrationSignedShardKey(parsed)
+		return domain.NumberShardKey(parsed), true
 	}
 	return domain.PointShardKey{}, false
 }

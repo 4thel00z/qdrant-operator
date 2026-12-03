@@ -69,14 +69,21 @@ func (p ProcessSchedule) Execute(
 		return domain.BackupScheduleStatus{}, err
 	}
 	launched := ""
+	slotSatisfied := false
 	if due {
-		launched, err = p.launch(ctx, spec, owner, slot, active)
-		if err != nil {
-			return domain.BackupScheduleStatus{}, err
+		slotName := spec.BackupName(slot)
+		if slices.ContainsFunc(records, func(record domain.BackupRecord) bool { return record.Name == slotName }) {
+			slotSatisfied = true
+		}
+		if !slotSatisfied {
+			launched, err = p.launch(ctx, spec, owner, slot, active)
+			if err != nil {
+				return domain.BackupScheduleStatus{}, err
+			}
 		}
 	}
 	lastScheduleTime := status.LastScheduleTime
-	if launched != "" {
+	if launched != "" || slotSatisfied {
 		lastScheduleTime = slot
 	}
 	next, err := spec.NextSlot(cron, now)

@@ -164,11 +164,10 @@ func (r ReconcileCluster) prepareScaleDown(ctx context.Context, spec domain.Clus
 	if len(connection.Nodes) == 0 {
 		return current, nil
 	}
-	node := connection.Nodes[0]
 	if spec.Scaling.DrainOnScaleDown {
-		return r.drain(ctx, spec, node, current)
+		return r.drain(ctx, spec, connection.Nodes[0], current)
 	}
-	return r.warnUnsafe(ctx, spec, node, current)
+	return r.warnUnsafe(ctx, spec, connection.Nodes, current)
 }
 
 func (r ReconcileCluster) drain(ctx context.Context, spec domain.ClusterSpec, node domain.QdrantNode, current domain.ClusterStatus) (domain.ClusterStatus, error) {
@@ -190,8 +189,8 @@ func (r ReconcileCluster) drain(ctx context.Context, spec domain.ClusterSpec, no
 	return current, &ScaleDownPendingError{Message: message, Status: pending}
 }
 
-func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpec, node domain.QdrantNode, current domain.ClusterStatus) (domain.ClusterStatus, error) {
-	stranded, err := strandedShards(ctx, r.Qdrant, spec, node)
+func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpec, nodes []domain.QdrantNode, current domain.ClusterStatus) (domain.ClusterStatus, error) {
+	stranded, err := strandedShardsFromAny(ctx, r.Qdrant, spec, nodes)
 	if errors.Is(err, ports.ErrUnreachable) {
 		return current, nil
 	}
@@ -208,6 +207,19 @@ func (r ReconcileCluster) warnUnsafe(ctx context.Context, spec domain.ClusterSpe
 		return current, &ScaleDownBlockedError{Message: message, Status: blocked}
 	}
 	return withProgress(r.Clock, current, "ScaleDownUnsafe", true, "ShardsOnRemovedPeers", "scale-down strands shard replicas: "+shards), nil
+}
+
+func strandedShardsFromAny(ctx context.Context, qdrant ports.Qdrant, spec domain.ClusterSpec, nodes []domain.QdrantNode) ([]string, error) {
+	var lastErr error
+	for _, node := range nodes {
+		stranded, err := strandedShards(ctx, qdrant, spec, node)
+		if errors.Is(err, ports.ErrUnreachable) {
+			lastErr = err
+			continue
+		}
+		return stranded, err
+	}
+	return nil, lastErr
 }
 
 // strandedShards lists the shard replicas on peers at or beyond the replica count that have no other home.

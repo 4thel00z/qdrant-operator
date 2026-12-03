@@ -12,6 +12,8 @@ import (
 	"github.com/4thel00z/qdrant-operator/internal/ports"
 )
 
+const backupCleanupTimeout = 30 * time.Second
+
 // ExecuteBackup snapshots every node's shards of each collection and streams them into the bucket.
 // A failing collection is recorded in the returned status; only infrastructure errors and cancellation are returned.
 type ExecuteBackup struct {
@@ -167,7 +169,8 @@ func (e ExecuteBackup) backupNode(
 	}
 	marker := domain.InProgressSnapshot{NodeIndex: index, Collection: collection, Snapshot: snapshot.Name}
 	size, streamErr := e.stream(ctx, storage, credentials, ref, node, marker, key)
-	cleanupCtx := context.WithoutCancel(ctx)
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(ctx), backupCleanupTimeout)
+	defer cancelCleanup()
 	cleanupErr := errors.Join(
 		e.Qdrant.DeleteSnapshot(cleanupCtx, node, collection, snapshot.Name),
 		patchInProgressSnapshot(cleanupCtx, e.Kubernetes, ref, nil),
