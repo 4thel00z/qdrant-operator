@@ -147,6 +147,8 @@ class StoragePort(Protocol):
 
 
 class KubernetesPort(Protocol):
+    async def get_secret(self, name: str, namespace: str) -> dict[str, str] | None: ...
+
     async def get_secret_value(self, secret_ref: SecretRef) -> str: ...
 
     async def apply_secret(
@@ -164,7 +166,9 @@ class KubernetesPort(Protocol):
         self, kind: ResourceKind, namespace: str, label_selector: str | None = None
     ) -> list[JsonDict]: ...
 
-    async def create_custom_resource(self, body: JsonDict) -> JsonDict: ...
+    async def create_custom_resource(self, kind: ResourceKind, body: JsonDict) -> JsonDict:
+        """Create a custom resource; raises FileExistsError on HTTP 409 Conflict."""
+        ...
 
     async def delete_custom_resource(self, ref: ResourceRef) -> None: ...
 

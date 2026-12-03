@@ -1,7 +1,5 @@
 """JWT adapter: signs Qdrant RBAC tokens (HS256, the algorithm Qdrant's parser accepts)."""
 
-# pyright: reportUnknownMemberType=false
-
 import warnings
 from dataclasses import dataclass
 
@@ -26,4 +24,6 @@ class JwtAdapter:
             )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", InsecureKeyLengthWarning)
-            return PyJWT().encode(claims, secret, algorithm=ALGORITHM)
+            return PyJWT().encode(  # pyright: ignore[reportUnknownMemberType]
+                claims, secret, algorithm=ALGORITHM
+            )

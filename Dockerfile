@@ -6,17 +6,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Helm 3 (multi-arch support)
+# Install Helm 3 (multi-arch support, verified against upstream sha256sum)
 ARG HELM_VERSION=v3.16.4
 ARG TARGETARCH
 RUN ARCH=${TARGETARCH:-amd64} && \
-    curl -fsSL https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz | tar xz && \
-    mv linux-${ARCH}/helm /usr/local/bin/helm && \
-    rm -rf linux-${ARCH} && \
+    TARBALL="helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" && \
+    curl -fsSL "https://get.helm.sh/${TARBALL}" -o "${TARBALL}" && \
+    curl -fsSL "https://get.helm.sh/${TARBALL}.sha256sum" -o "${TARBALL}.sha256sum" && \
+    sha256sum -c "${TARBALL}.sha256sum" && \
+    tar xzf "${TARBALL}" && \
+    mv "linux-${ARCH}/helm" /usr/local/bin/helm && \
+    rm -rf "linux-${ARCH}" "${TARBALL}" "${TARBALL}.sha256sum" && \
     helm version
 
 # Install uv for fast dependency management
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.6 /uv /usr/local/bin/uv
 
 # Set working directory
 WORKDIR /app

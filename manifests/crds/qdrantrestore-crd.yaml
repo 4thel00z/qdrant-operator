@@ -21,7 +21,7 @@ spec:
       additionalPrinterColumns:
         - name: Source
           type: string
-          jsonPath: .spec.backupRef.name
+          jsonPath: .status.sourceBackup
         - name: Target
           type: string
           jsonPath: .spec.targetClusterRef.name
@@ -49,6 +49,8 @@ spec:
               properties:
                 backupRef:
                   type: object
+                  required:
+                    - name
                   description: Reference to a QdrantBackup resource
                   properties:
                     name:
@@ -57,6 +59,8 @@ spec:
                       type: string
                 source:
                   type: object
+                  required:
+                    - s3
                   description: Direct S3 source (alternative to backupRef)
                   properties:
                     s3:

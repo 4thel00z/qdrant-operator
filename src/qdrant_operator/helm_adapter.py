@@ -10,6 +10,7 @@ from loguru import logger
 
 QDRANT_CHART = "qdrant"
 QDRANT_CHART_REPO = "https://qdrant.github.io/qdrant-helm"
+RELEASE_NOT_FOUND = "release: not found"
 
 
 class HelmError(RuntimeError):
@@ -22,6 +23,11 @@ class HelmAdapter:
     repo: str = QDRANT_CHART_REPO
     kubeconfig: str | None = None
     timeout_seconds: float = 600.0
+
+    def repo_args(self) -> list[str]:
+        if not self.repo or self.chart.startswith(("oci://", "/", "./", "../")):
+            return []
+        return ["--repo", self.repo]
 
     async def apply(
         self,
@@ -36,13 +42,11 @@ class HelmAdapter:
             "--install",
             release_name,
             self.chart,
-            "--repo",
-            self.repo,
+            *self.repo_args(),
             "--version",
             chart_version,
             "--namespace",
             namespace,
-            "--create-namespace",
             "--values",
             "-",
             stdin=json.dumps(values).encode(),
@@ -62,18 +66,28 @@ class HelmAdapter:
             output = await self.run(
                 "status", release_name, "--namespace", namespace, "--output", "json"
             )
-        except HelmError:
-            return ""
+        except HelmError as error:
+            if RELEASE_NOT_FOUND in str(error).lower():
+                return ""
+            raise
         return str(json.loads(output).get("info", {}).get("status", ""))
 
     async def recover_pending(self, release_name: str, namespace: str) -> None:
-        """Roll back a release another helm process left mid-operation, or every upgrade fails.
+        """Clear a release left in pending-* by a killed operator, or every upgrade fails.
 
-        Helm refuses to touch a release in a pending-* state ("another operation is in
-        progress"); that state is what a killed operator leaves behind.
+        A pending-install has no prior deployed revision to roll back to and must be uninstalled;
+        pending-upgrade and pending-rollback roll back to the previous revision.
         """
         status = await self.release_status(release_name, namespace)
         if not status.startswith("pending-"):
+            return
+        if status == "pending-install":
+            logger.warning(
+                "helm release left in pending-install, uninstalling",
+                release=release_name,
+                namespace=namespace,
+            )
+            await self.run("uninstall", release_name, "--namespace", namespace)
             return
         logger.warning(
             "helm release left pending, rolling back", release=release_name, status=status
@@ -95,6 +109,7 @@ class HelmAdapter:
             )
         except TimeoutError:
             process.kill()
+            await process.wait()
             raise HelmError(f"helm {args[0]} timed out after {self.timeout_seconds}s") from None
         if process.returncode != 0:
             raise HelmError(f"helm {args[0]} failed: {stderr.decode().strip()}")

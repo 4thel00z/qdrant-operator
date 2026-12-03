@@ -66,6 +66,9 @@ spec:
                     repository:
                       type: string
                       default: "docker.io/qdrant/qdrant"
+                    tag:
+                      type: string
+                      description: Optional Qdrant image tag override (defaults to the chart's appVersion)
                     pullPolicy:
                       type: string
                       enum: ["Always", "IfNotPresent", "Never"]
@@ -170,6 +173,9 @@ spec:
                   properties:
                     secretRef:
                       type: object
+                      required:
+                        - name
+                        - key
                       properties:
                         name:
                           type: string

@@ -113,15 +113,18 @@ def qdrant() -> FakeQdrant:
     return fake
 
 
-async def test_reconcile_applies_release_and_reports_pending_then_upgrading() -> None:
+async def test_reconcile_applies_release_and_reports_pending_then_upgrading(
+    kubernetes: FakeKubernetes,
+) -> None:
     helm = FakeHelm()
     spec = ClusterSpec.from_dict(
         {"version": "v1.16.3", "replicas": 2}, {"name": "db", "namespace": NS}
     )
-    use_case = ReconcileCluster(helm)
+    use_case = ReconcileCluster(helm, kubernetes)
 
     first = await use_case.execute(spec, 1, ClusterStatus(ClusterPhase.PENDING))
     second = await use_case.execute(spec, 2, first)
+    resumed = await use_case.execute(spec, 2, second, resume=True)
 
     assert helm.releases[(NS, "qdrant-db")]["chartVersion"] == "1.16.3"
     assert helm.releases[(NS, "qdrant-db")]["values"]["replicaCount"] == 2
@@ -129,6 +132,38 @@ async def test_reconcile_applies_release_and_reports_pending_then_upgrading() ->
     assert second.observed_generation == 2
     assert second.helm_release == "qdrant-db"
     assert [c.type for c in second.conditions] == ["Progressing"]
+    assert resumed == second
+    assert helm.apply_calls == 2
+
+
+async def test_reconcile_creates_and_migrates_auto_generated_api_keys(
+    kubernetes: FakeKubernetes,
+) -> None:
+    helm = FakeHelm()
+    kubernetes.secrets[(NS, "qdrant-db-apikey")] = {"api-key": "legacy-key-value"}
+    meta: JsonDict = {"name": "db", "namespace": NS, "uid": "uid-db"}
+    owner: JsonDict = {
+        "apiVersion": "qdrant.io/v1alpha1",
+        "kind": "QdrantCluster",
+        "metadata": meta,
+    }
+    spec = ClusterSpec.from_dict(
+        {
+            "version": "1.16.3",
+            "apiKey": {"autoGenerate": True},
+            "readOnlyApiKey": {"autoGenerate": True},
+        },
+        meta,
+    )
+
+    await ReconcileCluster(helm, kubernetes).execute(
+        spec, 1, ClusterStatus(ClusterPhase.PENDING), owner=owner
+    )
+
+    secret = kubernetes.secrets[(NS, "qdrant-db-generated-keys")]
+    assert secret["api-key"] == "legacy-key-value"
+    assert len(secret["read-only-api-key"]) >= 32
+    assert kubernetes.secret_owners[(NS, "qdrant-db-generated-keys")]["uid"] == "uid-db"
 
 
 async def test_observe_lifts_statefulset_readiness_into_status(kubernetes: FakeKubernetes) -> None:
@@ -296,7 +331,7 @@ async def test_restore_from_backup_ref_recovers_each_node_from_presigned_urls(
     )
     assert all(r[4] is not None for r in qdrant.recovered)
     phases = [p[1]["phase"] for p in kubernetes.status_patches if p[0].kind == RESTORES]
-    assert phases == ["Downloading", "Restoring"]
+    assert phases == ["Downloading", "Restoring", "Indexing"]
 
 
 async def test_restore_refuses_unfinished_backup_and_mismatched_node_count(
@@ -374,7 +409,7 @@ async def test_schedule_fires_missed_slot_once_and_records_it(kubernetes: FakeKu
     backups = spawned_backups(kubernetes)
     assert len(backups) == 1
     assert backups[0]["metadata"]["name"] == "sched-20260923-020000"
-    assert backups[0]["metadata"]["ownerReferences"][0]["uid"] == "sched-uid"
+    assert backups[0]["metadata"]["labels"] == {"qdrant.io/schedule": "sched"}
     assert first.last_schedule_time == datetime(2026, 9, 23, 2, 0, tzinfo=UTC)
     assert first.active_backup == "sched-20260923-020000"
     assert first.next_backup_time == datetime(2026, 9, 24, 2, 0, tzinfo=UTC)
@@ -998,3 +1033,126 @@ async def test_migration_checks_vector_layout_and_ensures_indexes_on_existing_ta
     assert by_name["wide"].status == MigrationPhase.FAILED
     assert by_name["wide"].error and "vector sizes or distances" in by_name["wide"].error
     assert ("wide", None, 1) not in qdrant.upserts
+
+
+async def test_restore_fails_immediately_on_failed_backup_and_red_indexing(
+    kubernetes: FakeKubernetes, qdrant: FakeQdrant
+) -> None:
+    storage = await completed_backup(kubernetes, qdrant)
+    use_case = ExecuteRestore(qdrant, storage, kubernetes, indexing_poll_seconds=0)
+    meta = {"name": "rs", "namespace": NS}
+    spec = RestoreSpec.from_dict(
+        {"targetClusterRef": {"name": "db"}, "backupRef": {"name": "nightly"}}, meta
+    )
+
+    kubernetes.resources[("qdrantbackups", NS, "nightly")]["status"]["phase"] = "Failed"
+    kubernetes.resources[("qdrantbackups", NS, "nightly")]["status"]["error"] = "s3 down"
+    with pytest.raises(ValueError, match="s3 down"):
+        await use_case.execute(spec, ResourceRef(RESTORES, "rs", NS))
+
+    kubernetes.resources[("qdrantbackups", NS, "nightly")]["status"]["phase"] = "Completed"
+    qdrant.collections[node_url(0)]["docs"]["status"] = "red"
+    with pytest.raises(RuntimeError, match="red status"):
+        await use_case.await_indexing(spec, QdrantNode(service_url()), "docs")
+
+
+async def test_schedule_is_idempotent_when_slot_backup_already_exists(
+    kubernetes: FakeKubernetes,
+) -> None:
+    use_case = ProcessSchedule(kubernetes)
+    spec = schedule_spec()
+    owner = schedule_owner()
+    first = await use_case.execute(spec, BackupScheduleStatus(SchedulePhase.ACTIVE), owner, NOW)
+    # Simulate operator crashing before persisting last_schedule_time
+    retried = await use_case.execute(
+        spec, BackupScheduleStatus(SchedulePhase.ACTIVE), owner, NOW + timedelta(seconds=30)
+    )
+
+    assert len(spawned_backups(kubernetes)) == 1
+    assert retried.last_schedule_time == first.last_schedule_time
+    assert retried.active_backup == "sched-20260923-020000"
+
+
+async def test_backup_preserves_upload_error_when_snapshot_cleanup_also_fails(
+    kubernetes: FakeKubernetes, qdrant: FakeQdrant
+) -> None:
+    storage = FakeStorage(upload_error=RuntimeError("s3 upload exploded"))
+    qdrant.delete_snapshot_error = ConnectionError("qdrant unreachable")
+
+    status = await ExecuteBackup(qdrant, storage, kubernetes).execute(
+        backup_spec(collections=["docs"]), ResourceRef(BACKUPS, "nightly", NS)
+    )
+
+    assert status.phase == BackupPhase.FAILED
+    assert status.error == "s3 upload exploded"
+
+
+async def test_migration_skips_empty_upserts_reads_target_once_and_checks_sparse_vectors(
+    kubernetes: FakeKubernetes,
+) -> None:
+    kubernetes.put_resource(cluster_body(name="target"))
+    qdrant = FakeQdrant(
+        routes={service_url(): node_url(0), service_url("target"): node_url(0, "target")}
+    )
+    qdrant.add_collection(node_url(0), "empty")
+    qdrant.add_collection(
+        node_url(0), "sparse", body={"sparse_vectors": {"bm25": {"modifier": "idf"}}}
+    )
+    qdrant.collections[node_url(0, "target")] = {}
+    qdrant.add_collection(node_url(0, "target"), "sparse", body={"vectors": {}})
+
+    status = await ExecuteMigration(qdrant, kubernetes).execute(
+        migration_spec(), ResourceRef(MIGRATIONS, "move", NS), FRESH
+    )
+
+    by_name = {c.name: c for c in status.collections}
+    assert by_name["empty"].status == MigrationPhase.COMPLETED
+    assert qdrant.upserts == []
+    assert by_name["sparse"].status == MigrationPhase.FAILED
+    target_info_calls = [
+        c for url, c in qdrant.collection_info_calls if url == node_url(0, "target")
+    ]
+    assert target_info_calls == ["empty", "sparse"]
+
+
+async def test_reconcile_collection_preserves_shard_keys_when_degraded(
+    kubernetes: FakeKubernetes,
+) -> None:
+    qdrant = FakeQdrant(routes={service_url(): node_url(0)})
+    qdrant.add_collection(node_url(0), "docs")
+    previous = CollectionStatus(phase=CollectionPhase.READY, shard_keys=("eu", "us"))
+
+    degraded = await ReconcileCollection(qdrant, kubernetes).execute(
+        collection_spec(vectors=[{"size": 99, "distance": "Cosine"}]), 2, previous
+    )
+
+    assert degraded.phase == CollectionPhase.DEGRADED
+    assert degraded.shard_keys == ("eu", "us")
+
+
+async def test_cross_namespace_refs_can_be_disabled(kubernetes: FakeKubernetes) -> None:
+    kubernetes.put_resource(
+        {
+            "apiVersion": "qdrant.io/v1alpha1",
+            "kind": "QdrantCluster",
+            "metadata": {"name": "prod-db", "namespace": "prod"},
+            "spec": {
+                "version": "1.16.3",
+                "apiKey": {"secretRef": {"name": "prod-key", "key": "api-key"}, "jwtRbac": True},
+            },
+        }
+    )
+    kubernetes.secrets[("prod", "prod-key")] = {"api-key": "prod-secret"}
+
+    with pytest.raises(PermissionError, match="Cross-namespace"):
+        await ResolveCluster(kubernetes, allow_cross_namespace=False).execute(
+            ClusterRef("prod-db", "prod"), caller_namespace=NS
+        )
+
+    owner = access_key_body(clusterRef={"name": "prod-db", "namespace": "prod"})
+    spec = AccessKeySpec.from_dict(owner["spec"], owner["metadata"])
+    blocked = await IssueAccessKey(kubernetes, JwtAdapter(), allow_cross_namespace=False).execute(
+        spec, 1, AccessKeyStatus(AccessKeyPhase.PENDING), owner, NOW
+    )
+    assert blocked.phase == AccessKeyPhase.PENDING
+    assert blocked.conditions[0].reason == "CrossNamespaceDenied"

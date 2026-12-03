@@ -20,3 +20,6 @@ resources:
 operator:
   logLevel: INFO
   logFormat: json  # json | text
+  allowCrossNamespaceRefs: true
+  helmChart: ""    # override chart name, local path, or oci:// reference for air-gapped clusters
+  helmRepo: ""     # override Helm repository URL (defaults to https://qdrant.github.io/qdrant-helm)

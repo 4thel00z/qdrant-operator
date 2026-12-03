@@ -25,6 +25,7 @@ QDRANT_HTTP_PORT = 6333
 CLUSTER_DOMAIN = "cluster.local"
 MANIFEST_KEY = "manifest.json"
 AUTO_GENERATED_API_KEY_KEY = "api-key"
+AUTO_GENERATED_READ_ONLY_API_KEY_KEY = "read-only-api-key"
 TLS_MOUNT_PATH = "/qdrant/tls"
 
 JsonDict = dict[str, Any]
@@ -185,12 +186,19 @@ class Resources:
 class ImageSpec:
     repository: str = "docker.io/qdrant/qdrant"
     pull_policy: str = "IfNotPresent"
+    tag: str | None = None
 
     @staticmethod
     def from_dict(data: Mapping[str, Any]) -> "ImageSpec":
         return ImageSpec(
             repository=data.get("repository", ImageSpec.repository),
             pull_policy=data.get("pullPolicy", ImageSpec.pull_policy),
+            tag=data.get("tag"),
+        )
+
+    def to_helm_values(self) -> JsonDict:
+        return drop_empty(
+            {"repository": self.repository, "tag": self.tag, "pullPolicy": self.pull_policy}
         )
 
 
@@ -269,19 +277,30 @@ class ApiKeySpec:
             jwt_rbac=data.get("jwtRbac", False),
         )
 
-    def to_helm_value(self) -> JsonDict | bool:
+    @property
+    def generated(self) -> bool:
+        return self.auto_generate and not self.secret_ref
+
+    def to_helm_value(self, generated_ref: SecretRef) -> JsonDict | bool:
+        """The user's secret, the operator-generated one, or false.
+
+        Never `true`: qdrant-helm then renders its random key twice on install, so the pod
+        checksum annotation matches no stored key and the first upgrade rolls every pod.
+        """
         if self.secret_ref:
             return self.secret_ref.to_helm_value_from()
-        return self.auto_generate
+        if self.auto_generate:
+            return generated_ref.to_helm_value_from()
+        return False
 
     def resolve_secret_ref(self, cluster_name: str, namespace: str) -> SecretRef | None:
-        """Where the operator reads the key from: the user's secret or the chart-generated one."""
+        """Where the operator reads the key: the user's secret or the operator-generated one."""
         if self.secret_ref:
             return self.secret_ref
         if not self.auto_generate:
             return None
         return SecretRef(
-            name=f"{release_name(cluster_name)}-apikey",
+            name=f"{release_name(cluster_name)}-generated-keys",
             key=AUTO_GENERATED_API_KEY_KEY,
             namespace=namespace,
         )
@@ -453,6 +472,36 @@ class ClusterSpec:
         return release_name(self.name)
 
     @property
+    def generated_keys_secret(self) -> str:
+        return f"{self.release_name}-generated-keys"
+
+    @property
+    def chart_keys_secret(self) -> str:
+        return f"{self.release_name}-apikey"
+
+    def generated_key_ref(self, key: str) -> SecretRef:
+        return SecretRef(name=self.generated_keys_secret, key=key, namespace=self.namespace)
+
+    def generated_keys(self) -> tuple[str, ...]:
+        """Secret keys the operator generates instead of letting the chart do it."""
+        wanted = (
+            (self.api_key, AUTO_GENERATED_API_KEY_KEY),
+            (self.read_only_api_key, AUTO_GENERATED_READ_ONLY_API_KEY_KEY),
+        )
+        return tuple(key for spec, key in wanted if spec.generated)
+
+    def api_key_secret_refs(self) -> tuple[SecretRef, ...]:
+        """Candidate secrets for the cluster API key, newest first (supports chart-key upgrades)."""
+        if self.api_key.secret_ref:
+            return (self.api_key.secret_ref,)
+        if not self.api_key.auto_generate:
+            return ()
+        return (
+            self.generated_key_ref(AUTO_GENERATED_API_KEY_KEY),
+            SecretRef(self.chart_keys_secret, AUTO_GENERATED_API_KEY_KEY, self.namespace),
+        )
+
+    @property
     def scheme(self) -> str:
         return "https" if self.tls.enabled else "http"
 
@@ -470,6 +519,7 @@ class ClusterSpec:
 
     def to_helm_values(self) -> JsonDict:
         config = merge_dicts(
+            self.config,
             {
                 "cluster": {
                     "enabled": self.distributed.enabled,
@@ -484,17 +534,20 @@ class ClusterSpec:
                 },
             },
             self.tls_config(),
-            self.config,
         )
         values: JsonDict = {
             "replicaCount": self.replicas,
-            "image": {"repository": self.image.repository, "pullPolicy": self.image.pull_policy},
+            "image": self.image.to_helm_values(),
             "resources": self.resources.to_dict(),
             "persistence": self.persistence.to_helm_values(),
             "snapshotPersistence": self.snapshot_persistence.to_helm_values(),
             "service": self.service.to_helm_values(),
-            "apiKey": self.api_key.to_helm_value(),
-            "readOnlyApiKey": self.read_only_api_key.to_helm_value(),
+            "apiKey": self.api_key.to_helm_value(
+                self.generated_key_ref(AUTO_GENERATED_API_KEY_KEY)
+            ),
+            "readOnlyApiKey": self.read_only_api_key.to_helm_value(
+                self.generated_key_ref(AUTO_GENERATED_READ_ONLY_API_KEY_KEY)
+            ),
             "metrics": self.metrics.to_helm_values(),
             "nodeSelector": dict(self.scheduling.node_selector),
             "tolerations": list(self.scheduling.tolerations),
@@ -876,6 +929,27 @@ class CollectionBackupStatus:
     snapshots: tuple[SnapshotRecord, ...] = ()
     error: str | None = None
 
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> "CollectionBackupStatus":
+        snapshots: list[SnapshotRecord] = []
+        for item in data.get("snapshots", []):
+            node = str(item.get("node", "node-0"))
+            index = int(node.removeprefix("node-")) if node.startswith("node-") else 0
+            snapshots.append(
+                SnapshotRecord(
+                    node_index=index,
+                    key=item["key"],
+                    snapshot_name=item["snapshotName"],
+                    size_bytes=item.get("sizeBytes", 0),
+                )
+            )
+        return CollectionBackupStatus(
+            name=data["name"],
+            status=data["status"],
+            snapshots=tuple(snapshots),
+            error=data.get("error"),
+        )
+
     def to_dict(self) -> JsonDict:
         return {
             "name": self.name,
@@ -910,6 +984,9 @@ class BackupStatus:
             expires_at=parse_time(data.get("expiresAt")),
             s3_path=data.get("s3Path"),
             total_size=data.get("totalSize"),
+            collections=tuple(
+                CollectionBackupStatus.from_dict(c) for c in data.get("collections", [])
+            ),
             error=data.get("error"),
             conditions=tuple(conditions_from_dict(data)),
         )
@@ -926,10 +1003,6 @@ class BackupStatus:
             "error": self.error,
             "conditions": [c.to_dict() for c in self.conditions],
         }
-
-    @property
-    def finished(self) -> bool:
-        return self.phase in (BackupPhase.COMPLETED, BackupPhase.FAILED)
 
 
 @dataclass(frozen=True)
@@ -956,14 +1029,22 @@ class RetentionPolicy:
         )
 
     def expired(self, backups: Iterable["BackupRecord"]) -> list["BackupRecord"]:
-        """Backups no bucket of the policy keeps, newest-first grandfather-father-son selection."""
+        """Backups no bucket of the policy keeps, newest-first grandfather-father-son selection.
+
+        Buckets count completed backups only. Of the failed ones, only the newest is kept,
+        and only while no completed backup is newer.
+        """
         if not self.configured:
             return []
         ordered = sorted(backups, key=lambda b: b.creation_time, reverse=True)
-        keep = {b.name for b in ordered[: self.keep_last or 0]}
-        keep |= newest_per_bucket(ordered, self.keep_daily, lambda t: t.strftime("%Y-%m-%d"))
-        keep |= newest_per_bucket(ordered, self.keep_weekly, lambda t: t.strftime("%G-W%V"))
-        keep |= newest_per_bucket(ordered, self.keep_monthly, lambda t: t.strftime("%Y-%m"))
+        completed = [b for b in ordered if b.phase == BackupPhase.COMPLETED]
+        keep = {b.name for b in completed[: self.keep_last or 0]}
+        keep |= newest_per_bucket(completed, self.keep_daily, lambda t: t.strftime("%Y-%m-%d"))
+        keep |= newest_per_bucket(completed, self.keep_weekly, lambda t: t.strftime("%G-W%V"))
+        keep |= newest_per_bucket(completed, self.keep_monthly, lambda t: t.strftime("%Y-%m"))
+        latest = ordered[0] if ordered else None
+        if latest and latest.phase != BackupPhase.COMPLETED:
+            keep.add(latest.name)
         return [b for b in ordered if b.name not in keep]
 
 
@@ -1002,6 +1083,16 @@ class BackupRecord:
             total_size=status.total_size,
         )
 
+    @staticmethod
+    def from_status_dict(data: Mapping[str, Any]) -> "BackupRecord":
+        return BackupRecord(
+            name=data["name"],
+            creation_time=parse_time(data.get("creationTime")) or datetime.now(UTC),
+            phase=BackupPhase(data.get("status", BackupPhase.PENDING)),
+            completion_time=parse_time(data.get("completionTime")),
+            total_size=data.get("size"),
+        )
+
     @property
     def finished(self) -> bool:
         return self.phase in (BackupPhase.COMPLETED, BackupPhase.FAILED)
@@ -1016,6 +1107,9 @@ class BackupRecord:
         }
 
 
+LABEL_MAX_LENGTH = 63
+
+
 @dataclass(frozen=True)
 class BackupScheduleSpec:
     name: str
@@ -1028,14 +1122,18 @@ class BackupScheduleSpec:
     suspend: bool = False
     concurrency_policy: ConcurrencyPolicy = ConcurrencyPolicy.FORBID
     starting_deadline_seconds: int | None = None
+    delete_backups_with_schedule: bool = False
 
     @staticmethod
     def from_dict(spec: Mapping[str, Any], meta: Mapping[str, Any]) -> "BackupScheduleSpec":
         namespace = meta["namespace"]
+        expression = spec["schedule"]
+        if not croniter.is_valid(expression):
+            raise ValueError(f"Invalid cron schedule {expression!r}")
         return BackupScheduleSpec(
             name=meta["name"],
             namespace=namespace,
-            schedule=spec["schedule"],
+            schedule=expression,
             cluster_ref=ClusterRef.from_dict(spec["clusterRef"], namespace),
             storage=S3StorageSpec.from_dict(spec["storage"]["s3"], namespace),
             collections=tuple(spec.get("collections", [])),
@@ -1043,11 +1141,21 @@ class BackupScheduleSpec:
             suspend=spec.get("suspend", False),
             concurrency_policy=ConcurrencyPolicy(spec.get("concurrencyPolicy", "Forbid")),
             starting_deadline_seconds=spec.get("startingDeadlineSeconds"),
+            delete_backups_with_schedule=spec.get("deleteBackupsWithSchedule", False),
         )
 
     @property
+    def schedule_label_value(self) -> str:
+        """Fit the 63-character Kubernetes label value limit deterministically."""
+        if len(self.name) <= LABEL_MAX_LENGTH:
+            return self.name
+        digest = hashlib.sha256(self.name.encode()).hexdigest()[:8]
+        prefix = self.name[: LABEL_MAX_LENGTH - 9].rstrip("-.")
+        return f"{prefix}-{digest}"
+
+    @property
     def label_selector(self) -> str:
-        return f"{SCHEDULE_LABEL}={self.name}"
+        return f"{SCHEDULE_LABEL}={self.schedule_label_value}"
 
     def backup_name(self, at: datetime) -> str:
         return f"{self.name}-{at.strftime('%Y%m%d-%H%M%S')}"
@@ -1070,24 +1178,25 @@ class BackupScheduleSpec:
         return slot
 
     def to_backup_resource(self, backup_name: str, owner: Mapping[str, Any]) -> JsonDict:
-        """Body of the QdrantBackup this schedule spawns; owned by the schedule for GC."""
+        """Body of the QdrantBackup this schedule spawns.
+
+        Owned by the schedule (and garbage-collected with it) only when
+        deleteBackupsWithSchedule is set; otherwise backups outlive the schedule.
+        """
         spec: JsonDict = {
             "clusterRef": self.cluster_ref.to_dict(),
             "storage": {"s3": self.storage.to_dict()},
         }
         if self.collections:
             spec["collections"] = list(self.collections)
-        return {
-            "apiVersion": API_VERSION,
-            "kind": BACKUPS.kind,
-            "metadata": {
-                "name": backup_name,
-                "namespace": self.namespace,
-                "labels": {SCHEDULE_LABEL: self.name},
-                "ownerReferences": [owner_reference(owner)],
-            },
-            "spec": spec,
+        metadata: JsonDict = {
+            "name": backup_name,
+            "namespace": self.namespace,
+            "labels": {SCHEDULE_LABEL: self.schedule_label_value},
         }
+        if self.delete_backups_with_schedule:
+            metadata["ownerReferences"] = [owner_reference(owner)]
+        return {"apiVersion": API_VERSION, "kind": BACKUPS.kind, "metadata": metadata, "spec": spec}
 
 
 def owner_reference(owner: Mapping[str, Any]) -> JsonDict:
@@ -1124,6 +1233,9 @@ class BackupScheduleStatus:
             last_backup_status=data.get("lastBackupStatus"),
             next_backup_time=parse_time(data.get("nextBackupTime")),
             active_backup=data.get("activeBackup"),
+            recent_backups=tuple(
+                BackupRecord.from_status_dict(item) for item in data.get("recentBackups", [])
+            ),
             conditions=tuple(conditions_from_dict(data)),
         )
 
@@ -1220,6 +1332,17 @@ class RestoredCollection:
     points_count: int | None = None
     error: str | None = None
 
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> "RestoredCollection":
+        return RestoredCollection(
+            name=data["name"],
+            status=data["status"],
+            original_name=data.get("originalName"),
+            size=data.get("size"),
+            points_count=data.get("pointsCount"),
+            error=data.get("error"),
+        )
+
     def to_dict(self) -> JsonDict:
         return {
             "name": self.name,
@@ -1236,6 +1359,14 @@ class RestoreProgress:
     collections_total: int = 0
     collections_completed: int = 0
     current_collection: str | None = None
+
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> "RestoreProgress":
+        return RestoreProgress(
+            collections_total=data.get("collectionsTotal", 0),
+            collections_completed=data.get("collectionsCompleted", 0),
+            current_collection=data.get("currentCollection"),
+        )
 
     @property
     def percentage(self) -> int:
@@ -1262,6 +1393,21 @@ class RestoreStatus:
     progress: RestoreProgress = field(default_factory=RestoreProgress)
     error: str | None = None
     conditions: tuple[Condition, ...] = ()
+
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> "RestoreStatus":
+        return RestoreStatus(
+            phase=RestorePhase(data.get("phase", RestorePhase.PENDING)),
+            start_time=parse_time(data.get("startTime")),
+            completion_time=parse_time(data.get("completionTime")),
+            source_backup=data.get("sourceBackup"),
+            restored_collections=tuple(
+                RestoredCollection.from_dict(c) for c in data.get("restoredCollections", [])
+            ),
+            progress=RestoreProgress.from_dict(data.get("progress") or {}),
+            error=data.get("error"),
+            conditions=tuple(conditions_from_dict(data)),
+        )
 
     def to_dict(self) -> JsonDict:
         return {
@@ -1309,7 +1455,33 @@ def is_subset(desired: Any, actual: Any) -> bool:
         )
     if desired is False and actual is None:
         return True
+    if isinstance(desired, bool) != isinstance(actual, bool):
+        return False
     return bool(desired == actual)
+
+
+def normalize_live_config(config: Mapping[str, Any]) -> JsonDict:
+    """Fill Qdrant defaults omitted from GET /collections/{name} so subset checks stay exact."""
+    params: JsonDict = dict(config.get("params") or {})
+    if params.get("sharding_method") is None:
+        params["sharding_method"] = "auto"
+    vectors = params.get("vectors")
+    if isinstance(vectors, Mapping):
+        vector_map = cast(Mapping[str, Any], vectors)
+        if "size" in vector_map:
+            params["vectors"] = {"datatype": "float32", **vector_map}
+        else:
+            params["vectors"] = {
+                name: ({"datatype": "float32", **entry} if isinstance(entry, Mapping) else entry)
+                for name, entry in vector_map.items()
+            }
+    sparse = params.get("sparse_vectors")
+    if isinstance(sparse, Mapping):
+        params["sparse_vectors"] = {
+            name: ({"modifier": "none", **entry} if isinstance(entry, Mapping) else entry)
+            for name, entry in cast(Mapping[str, Any], sparse).items()
+        }
+    return {**config, "params": params}
 
 
 @dataclass(frozen=True)
@@ -1551,16 +1723,20 @@ class CollectionSpec:
         Sending a block Qdrant already satisfies is not free: optimizers_config blocks until
         running optimizations finish, so an unchanged block is left out.
         """
-        live_params: Mapping[str, Any] = config.get("params", {})
+        normalized = normalize_live_config(config)
+        live_params: Mapping[str, Any] = normalized.get("params", {})
         blocks: dict[str, tuple[Any, Any]] = {
             "vectors": (self.vectors_config(VectorSpec.mutable_params), live_params.get("vectors")),
             "sparse_vectors": (self.sparse_config(), live_params.get("sparse_vectors")),
             "params": (self.collection_params() or None, live_params),
-            "hnsw_config": (self.hnsw or None, config.get("hnsw_config")),
-            "optimizers_config": (self.optimizers or None, config.get("optimizer_config")),
-            "quantization_config": (self.quantization or None, config.get("quantization_config")),
-            "strict_mode_config": (self.strict_mode or None, config.get("strict_mode_config")),
-            "metadata": (self.metadata or None, config.get("metadata")),
+            "hnsw_config": (self.hnsw or None, normalized.get("hnsw_config")),
+            "optimizers_config": (self.optimizers or None, normalized.get("optimizer_config")),
+            "quantization_config": (
+                self.quantization or None,
+                normalized.get("quantization_config"),
+            ),
+            "strict_mode_config": (self.strict_mode or None, normalized.get("strict_mode_config")),
+            "metadata": (self.metadata or None, normalized.get("metadata")),
         }
         body = {
             key: desired
@@ -1572,6 +1748,10 @@ class CollectionSpec:
                 v.key: v.mutable_params() for v in self.vectors if v.mutable_params()
             }
         return body
+
+    def immutable_matches(self, config: Mapping[str, Any]) -> bool:
+        """Whether the live collection's immutable settings agree with this spec."""
+        return is_subset(self.immutable_config(), normalize_live_config(config))
 
     def immutable_config(self) -> JsonDict:
         """The part of GET /collections/{name} `config` that only a re-creation can change."""
@@ -1713,8 +1893,18 @@ class AccessKeySpec:
         collections = tuple(CollectionAccess.from_dict(c) for c in spec.get("collections", []))
         if bool(global_access) == bool(collections):
             raise ValueError("QdrantAccessKey needs exactly one of spec.access or spec.collections")
-        ttl = spec.get("ttl")
-        renew_before = spec.get("renewBefore")
+        ttl_raw = spec.get("ttl")
+        renew_raw = spec.get("renewBefore")
+        ttl = parse_duration(ttl_raw) if ttl_raw else None
+        renew_before = parse_duration(renew_raw) if renew_raw else None
+        if ttl is not None and ttl <= timedelta(0):
+            raise ValueError("ttl must be positive")
+        if renew_before is not None and ttl is None:
+            raise ValueError("renewBefore requires ttl")
+        if renew_before is not None and (
+            renew_before <= timedelta(0) or (ttl is not None and renew_before >= ttl)
+        ):
+            raise ValueError("renewBefore must be positive and less than ttl")
         return AccessKeySpec(
             name=meta["name"],
             namespace=namespace,
@@ -1723,8 +1913,8 @@ class AccessKeySpec:
             global_access=global_access,
             collections=collections,
             subject=spec.get("subject"),
-            ttl=parse_duration(ttl) if ttl else None,
-            renew_before=parse_duration(renew_before) if renew_before else None,
+            ttl=ttl,
+            renew_before=renew_before,
             value_exists=dict[str, Any](spec["valueExists"]) if spec.get("valueExists") else None,
         )
 
@@ -1823,7 +2013,6 @@ class MigrationPhase(StrEnum):
 
 
 MIGRATIONS = ResourceKind("QdrantMigration", "qdrantmigrations")
-CREATE_ONLY_PARAMS = ("shard_number", "replication_factor", "write_consistency_factor")
 
 
 @dataclass(frozen=True)
@@ -2020,6 +2209,12 @@ def vector_layout(config: Mapping[str, Any]) -> JsonDict:
         name: {"size": params["size"], "distance": params["distance"]}
         for name, params in vectors.items()
     }
+
+
+def sparse_vector_names(config: Mapping[str, Any]) -> set[str]:
+    """Names of every sparse vector space declared on a live collection."""
+    sparse: Mapping[str, Any] = config.get("params", {}).get("sparse_vectors") or {}
+    return set(sparse)
 
 
 @dataclass(frozen=True)

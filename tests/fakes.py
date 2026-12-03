@@ -28,11 +28,14 @@ class FakeHelm:
         default_factory=dict[tuple[str, str], JsonDict]
     )
     apply_calls: int = 0
+    apply_error: Exception | None = None
 
     async def apply(
         self, release_name: str, namespace: str, chart_version: str, values: Mapping[str, Any]
     ) -> None:
         self.apply_calls += 1
+        if self.apply_error is not None:
+            raise self.apply_error
         self.releases[(namespace, release_name)] = {
             "chartVersion": chart_version,
             "values": dict(values),
@@ -145,6 +148,9 @@ class FakeQdrant:
     upserts: list[tuple[str, Any, int]] = field(default_factory=list[tuple[str, Any, int]])
     shard_key_bodies: list[tuple[str, JsonDict]] = field(default_factory=list[tuple[str, JsonDict]])
     created: int = 0
+    is_ready: bool = True
+    collection_info_calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    delete_snapshot_error: Exception | None = None
 
     def resolve(self, node: QdrantNode) -> str:
         """Map a Service URL onto the node that would answer it."""
@@ -185,6 +191,8 @@ class FakeQdrant:
             yield payload[start : start + 64]
 
     async def delete_snapshot(self, node: QdrantNode, collection: str, snapshot_name: str) -> None:
+        if self.delete_snapshot_error is not None:
+            raise self.delete_snapshot_error
         del self.snapshots[(node.url, collection, snapshot_name)]
 
     async def recover_snapshot(
@@ -199,10 +207,11 @@ class FakeQdrant:
         self.add_collection(node.url, collection, points=42)
 
     async def collection_info(self, node: QdrantNode, collection: str) -> JsonDict:
+        self.collection_info_calls.append((self.resolve(node), collection))
         return self.entry(node, collection)
 
     async def ready(self, node: QdrantNode) -> bool:
-        return True
+        return self.is_ready
 
     def add_points(self, node_url: str, collection: str, points: list[JsonDict]) -> None:
         store = self.points.setdefault((node_url, collection), {})
@@ -299,6 +308,7 @@ class FakeQdrant:
 @dataclass
 class FakeStorage:
     objects: dict[tuple[str, str], bytes] = field(default_factory=dict[tuple[str, str], bytes])
+    upload_error: Exception | None = None
 
     async def upload_stream(
         self,
@@ -307,6 +317,8 @@ class FakeStorage:
         key: str,
         chunks: AsyncIterator[bytes],
     ) -> int:
+        if self.upload_error is not None:
+            raise self.upload_error
         data = b"".join([chunk async for chunk in chunks])
         self.objects[(storage.bucket, key)] = data
         return len(data)
@@ -372,6 +384,12 @@ class FakeKubernetes:
         self.resources[key] = body
         return body
 
+    async def get_secret(self, name: str, namespace: str) -> dict[str, str] | None:
+        data = self.secrets.get((namespace, name))
+        if data is None:
+            return None
+        return dict(data)
+
     async def get_secret_value(self, secret_ref: SecretRef) -> str:
         data = self.secrets.get((secret_ref.namespace, secret_ref.name))
         if data is None or secret_ref.key not in data:
@@ -405,7 +423,13 @@ class FakeKubernetes:
             and all(body["metadata"].get("labels", {}).get(k) == v for k, v in wanted.items())
         ]
 
-    async def create_custom_resource(self, body: JsonDict) -> JsonDict:
+    async def create_custom_resource(self, kind: ResourceKind, body: JsonDict) -> JsonDict:
+        metadata = body["metadata"]
+        key = (kind.plural, metadata["namespace"], metadata["name"])
+        if key in self.resources:
+            raise FileExistsError(
+                f"{kind.kind} {metadata['namespace']}/{metadata['name']} already exists"
+            )
         return self.put_resource(body)
 
     async def delete_custom_resource(self, ref: ResourceRef) -> None:

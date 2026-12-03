@@ -35,31 +35,49 @@ async def load_kubernetes_config() -> None:
 
 @dataclass
 class KubernetesAdapter:
+    pooled: bool = False
+    shared_client: Any = None
+
     @asynccontextmanager
     async def api(self) -> AsyncGenerator[Any]:
+        if self.pooled:
+            if self.shared_client is None:
+                self.shared_client = client.ApiClient()
+            yield self.shared_client
+            return
         api_client: Any = client.ApiClient()
         async with api_client as api:
             yield api
 
-    async def get_secret_value(self, secret_ref: SecretRef) -> str:
+    async def close(self) -> None:
+        if self.shared_client is None:
+            return
+        await self.shared_client.close()
+        self.shared_client = None
+
+    async def get_secret(self, name: str, namespace: str) -> dict[str, str] | None:
         async with self.api() as api:
             try:
                 secret = await client.CoreV1Api(api).read_namespaced_secret(
-                    name=secret_ref.name, namespace=secret_ref.namespace
+                    name=name, namespace=namespace
                 )
             except ApiException as error:
-                if error.status != 404:
-                    raise
-                raise KeyError(
-                    f"Secret {secret_ref.namespace}/{secret_ref.name} not found"
-                ) from error
-        data: dict[str, str] = secret.data or {}
-        encoded = data.get(secret_ref.key)
-        if not encoded:
+                if error.status == 404:
+                    return None
+                raise
+        raw: dict[str, str] = secret.data or {}
+        return {key: base64.b64decode(encoded).decode() for key, encoded in raw.items() if encoded}
+
+    async def get_secret_value(self, secret_ref: SecretRef) -> str:
+        data = await self.get_secret(secret_ref.name, secret_ref.namespace)
+        if data is None:
+            raise KeyError(f"Secret {secret_ref.namespace}/{secret_ref.name} not found")
+        value = data.get(secret_ref.key)
+        if not value:
             raise KeyError(
                 f"Key {secret_ref.key} not found in secret {secret_ref.namespace}/{secret_ref.name}"
             )
-        return base64.b64decode(encoded).decode()
+        return value
 
     async def apply_secret(
         self, name: str, namespace: str, data: Mapping[str, str], owner: JsonDict
@@ -124,18 +142,24 @@ class KubernetesAdapter:
             )
         return cast(list[JsonDict], cast(JsonDict, result).get("items", []))
 
-    async def create_custom_resource(self, body: JsonDict) -> JsonDict:
-        kind = ResourceKind(body["kind"], f"{body['kind'].lower()}s")
+    async def create_custom_resource(self, kind: ResourceKind, body: JsonDict) -> JsonDict:
         metadata = body["metadata"]
         async with self.api() as api:
-            created = await client.CustomObjectsApi(api).create_namespaced_custom_object(
-                group=kind.group,
-                version=kind.version,
-                namespace=metadata["namespace"],
-                plural=kind.plural,
-                body=body,
-            )
-        logger.info("resource created", kind=body["kind"], name=metadata["name"])
+            try:
+                created = await client.CustomObjectsApi(api).create_namespaced_custom_object(
+                    group=kind.group,
+                    version=kind.version,
+                    namespace=metadata["namespace"],
+                    plural=kind.plural,
+                    body=body,
+                )
+            except ApiException as error:
+                if error.status == 409:
+                    raise FileExistsError(
+                        f"{kind.kind} {metadata['namespace']}/{metadata['name']} already exists"
+                    ) from error
+                raise
+        logger.info("resource created", kind=kind.kind, name=metadata["name"])
         return cast(JsonDict, created)
 
     async def delete_custom_resource(self, ref: ResourceRef) -> None:

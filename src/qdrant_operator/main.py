@@ -1,5 +1,6 @@
 """Operator entry point: routes stdlib logging (kopf) into loguru and registers the handlers."""
 
+import inspect
 import logging
 import os
 import sys
@@ -10,6 +11,7 @@ from loguru import logger
 import qdrant_operator.handlers as handlers
 
 LIVENESS_URL = "http://0.0.0.0:8080/healthz"
+LEVELS = frozenset({"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"})
 
 
 class InterceptHandler(logging.Handler):
@@ -17,10 +19,14 @@ class InterceptHandler(logging.Handler):
         level = (
             logger.level(record.levelname).name if record.levelname in LEVELS else record.levelno
         )
-        logger.opt(depth=6, exception=record.exc_info).log(level, record.getMessage())
-
-
-LEVELS = frozenset({"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"})
+        frame, depth = inspect.currentframe(), 0
+        while frame is not None:
+            filename = frame.f_code.co_filename
+            if depth > 0 and filename != logging.__file__ and filename != __file__:
+                break
+            frame = frame.f_back
+            depth += 1
+        logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
 def configure_logging(level: str) -> None:
@@ -41,8 +47,6 @@ def run(argv: list[str] | None = None) -> None:
         prog_name="qdrant-operator",
     )
 
-
-configure_logging(os.environ.get("LOG_LEVEL", "INFO"))
 
 if __name__ == "__main__":
     run()

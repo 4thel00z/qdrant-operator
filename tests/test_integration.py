@@ -86,8 +86,11 @@ def spec() -> ClusterSpec:
 
 
 async def test_reconcile_installs_release(spec: ClusterSpec) -> None:
+    await load_kubernetes_config()
     helm = HelmAdapter()
-    status = await ReconcileCluster(helm).execute(spec, 1, ClusterStatus(ClusterPhase.PENDING))
+    status = await ReconcileCluster(helm, KubernetesAdapter()).execute(
+        spec, 1, ClusterStatus(ClusterPhase.PENDING)
+    )
 
     assert status.phase == ClusterPhase.PENDING
     assert await helm.release_exists(spec.release_name, NAMESPACE)

@@ -21,6 +21,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -30,6 +32,18 @@ spec:
               value: {{ .Values.operator.logLevel | quote }}
             - name: LOG_FORMAT
               value: {{ .Values.operator.logFormat | quote }}
+            - name: ALLOW_CROSS_NAMESPACE_REFS
+              value: {{ .Values.operator.allowCrossNamespaceRefs | quote }}
+            {{- if .Values.operator.helmChart }}
+            - name: QDRANT_HELM_CHART
+              value: {{ .Values.operator.helmChart | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" .Values.operator.helmRepo) }}
+            {{- if ne .Values.operator.helmRepo "" }}
+            - name: QDRANT_HELM_REPO
+              value: {{ .Values.operator.helmRepo | quote }}
+            {{- end }}
+            {{- end }}
             - name: HELM_CACHE_HOME
               value: /tmp/helm/cache
             - name: HELM_CONFIG_HOME
@@ -45,11 +59,20 @@ spec:
               port: health
             initialDelaySeconds: 10
             periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 15
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           volumeMounts:
             - name: tmp
               mountPath: /tmp

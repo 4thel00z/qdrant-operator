@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import secrets
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -11,6 +12,8 @@ from datetime import UTC
 from datetime import datetime
 from functools import partial
 from typing import Any
+
+from loguru import logger
 
 from qdrant_operator.domain import BACKUPS
 from qdrant_operator.domain import MANIFEST_KEY
@@ -68,6 +71,7 @@ from qdrant_operator.domain import owner_reference
 from qdrant_operator.domain import parse_time
 from qdrant_operator.domain import payload_indexes_from_schema
 from qdrant_operator.domain import set_condition
+from qdrant_operator.domain import sparse_vector_names
 from qdrant_operator.domain import to_point_struct
 from qdrant_operator.domain import vector_layout
 from qdrant_operator.ports import HelmPort
@@ -79,6 +83,7 @@ from qdrant_operator.ports import TokenPort
 RECENT_BACKUPS_LIMIT = 10
 PROGRESS_EVERY_BATCHES = 20
 PRESIGNED_URL_TTL_SECONDS = 3600
+GENERATED_KEY_BYTES = 32
 
 
 class ClusterNotFoundError(LookupError):
@@ -97,22 +102,51 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
-async def read_credentials(kubernetes: KubernetesPort, ref: CredentialsSecretRef) -> S3Credentials:
-    return S3Credentials(
-        access_key_id=await kubernetes.get_secret_value(ref.access_key_ref()),
-        secret_access_key=await kubernetes.get_secret_value(ref.secret_key_ref()),
+def check_namespace_allowed(
+    caller_namespace: str | None, target_namespace: str, allow_cross_namespace: bool
+) -> None:
+    if allow_cross_namespace or not caller_namespace or caller_namespace == target_namespace:
+        return
+    raise PermissionError(
+        f"Cross-namespace reference from {caller_namespace} to {target_namespace} is not allowed"
     )
+
+
+async def read_credentials(kubernetes: KubernetesPort, ref: CredentialsSecretRef) -> S3Credentials:
+    data = await kubernetes.get_secret(ref.name, ref.namespace)
+    if data is None:
+        raise KeyError(f"Secret {ref.namespace}/{ref.name} not found")
+    access_key = data.get(ref.access_key_id_key)
+    if not access_key:
+        raise KeyError(
+            f"Key {ref.access_key_id_key} not found in secret {ref.namespace}/{ref.name}"
+        )
+    secret_key = data.get(ref.secret_access_key_key)
+    if not secret_key:
+        raise KeyError(
+            f"Key {ref.secret_access_key_key} not found in secret {ref.namespace}/{ref.name}"
+        )
+    return S3Credentials(access_key_id=access_key, secret_access_key=secret_key)
 
 
 @dataclass
 class ResolveCluster:
     kubernetes: KubernetesPort
+    allow_cross_namespace: bool = True
 
-    async def execute(self, ref: ClusterRef) -> ClusterConnection:
+    async def load_cluster(
+        self, ref: ClusterRef, caller_namespace: str | None = None
+    ) -> ClusterSpec:
+        check_namespace_allowed(caller_namespace, ref.namespace, self.allow_cross_namespace)
         body = await self.kubernetes.get_custom_resource(ref.to_resource_ref())
         if not body:
             raise ClusterNotFoundError(f"QdrantCluster {ref.namespace}/{ref.name} not found")
-        spec = ClusterSpec.from_dict(body["spec"], body["metadata"])
+        return ClusterSpec.from_dict(body["spec"], body["metadata"])
+
+    async def execute(
+        self, ref: ClusterRef, caller_namespace: str | None = None
+    ) -> ClusterConnection:
+        spec = await self.load_cluster(ref, caller_namespace)
         api_key = await self.read_api_key(spec)
         ca_cert = await self.read_ca_cert(spec)
         return ClusterConnection(
@@ -121,10 +155,18 @@ class ResolveCluster:
         )
 
     async def read_api_key(self, spec: ClusterSpec) -> str | None:
-        secret_ref = spec.api_key.resolve_secret_ref(spec.name, spec.namespace)
-        if not secret_ref:
+        candidates = spec.api_key_secret_refs()
+        if not candidates:
             return None
-        return await self.kubernetes.get_secret_value(secret_ref)
+        first_error: KeyError | None = None
+        for secret_ref in candidates:
+            try:
+                return await self.kubernetes.get_secret_value(secret_ref)
+            except KeyError as error:
+                if first_error is None:
+                    first_error = error
+        assert first_error is not None
+        raise first_error
 
     async def read_ca_cert(self, spec: ClusterSpec) -> str | None:
         secret_ref = spec.tls.ca_secret_ref(spec.namespace)
@@ -139,11 +181,26 @@ class ResolveCluster:
 @dataclass
 class ReconcileCluster:
     helm: HelmPort
+    kubernetes: KubernetesPort
 
     async def execute(
-        self, spec: ClusterSpec, generation: int | None, current: ClusterStatus
+        self,
+        spec: ClusterSpec,
+        generation: int | None,
+        current: ClusterStatus,
+        owner: Mapping[str, Any] | None = None,
+        resume: bool = False,
     ) -> ClusterStatus:
         exists = await self.helm.release_exists(spec.release_name, spec.namespace)
+        if (
+            resume
+            and exists
+            and current.observed_generation is not None
+            and current.observed_generation == generation
+        ):
+            return current
+        if spec.generated_keys():
+            await self.ensure_generated_keys(spec, owner)
         await self.helm.apply(
             release_name=spec.release_name,
             namespace=spec.namespace,
@@ -170,6 +227,34 @@ class ReconcileCluster:
             version=spec.version,
             conditions=tuple(conditions),
             observed_generation=generation,
+        )
+
+    async def ensure_generated_keys(
+        self, spec: ClusterSpec, owner: Mapping[str, Any] | None
+    ) -> None:
+        """Ensure the operator-owned Secret holds every auto-generated API key.
+
+        Migrates keys from the legacy chart-generated Secret when upgrading an existing cluster
+        so an operator upgrade never silently rotates a live cluster's API key.
+        """
+        wanted = spec.generated_keys()
+        existing = await self.kubernetes.get_secret(spec.generated_keys_secret, spec.namespace)
+        current_data = dict(existing or {})
+        missing = [key for key in wanted if not current_data.get(key)]
+        if not missing:
+            return
+        if owner is None:
+            raise ValueError(
+                f"Owner metadata required to create secret {spec.generated_keys_secret}"
+            )
+        legacy = await self.kubernetes.get_secret(spec.chart_keys_secret, spec.namespace) or {}
+        for key in missing:
+            current_data[key] = legacy.get(key) or secrets.token_hex(GENERATED_KEY_BYTES)
+        await self.kubernetes.apply_secret(
+            spec.generated_keys_secret,
+            spec.namespace,
+            current_data,
+            owner_reference(owner),
         )
 
 
@@ -218,7 +303,7 @@ class ObserveCluster:
 
     @staticmethod
     def pending_phase(current: ClusterStatus) -> ClusterPhase:
-        if current.phase in (ClusterPhase.UPGRADING, ClusterPhase.FAILED):
+        if current.phase in (ClusterPhase.UPGRADING, ClusterPhase.FAILED, ClusterPhase.TERMINATING):
             return current.phase
         return ClusterPhase.PENDING
 
@@ -238,10 +323,13 @@ class ExecuteBackup:
     qdrant: QdrantPort
     storage: StoragePort
     kubernetes: KubernetesPort
+    allow_cross_namespace: bool = True
 
     async def execute(self, spec: BackupSpec, ref: ResourceRef) -> BackupStatus:
         start_time = now_utc()
-        connection = await ResolveCluster(self.kubernetes).execute(spec.cluster_ref)
+        connection = await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+            spec.cluster_ref, spec.namespace
+        )
         credentials = await read_credentials(self.kubernetes, spec.storage.credentials_secret_ref)
         await self.kubernetes.patch_status(
             ref, BackupStatus(phase=BackupPhase.IN_PROGRESS, start_time=start_time).to_dict()
@@ -324,6 +412,7 @@ class ExecuteBackup:
         """Snapshot one node's shards of a collection and stream them straight into the bucket."""
         snapshot = await self.qdrant.create_snapshot(node, collection)
         key = spec.snapshot_key(collection, index, snapshot.name)
+        upload_failed = False
         try:
             size = await self.storage.upload_stream(
                 spec.storage,
@@ -331,8 +420,22 @@ class ExecuteBackup:
                 key,
                 self.qdrant.stream_snapshot(node, collection, snapshot.name),
             )
+        except Exception:
+            upload_failed = True
+            raise
         finally:
-            await self.qdrant.delete_snapshot(node, collection, snapshot.name)
+            try:
+                await self.qdrant.delete_snapshot(node, collection, snapshot.name)
+            except Exception as cleanup_error:
+                if not upload_failed:
+                    raise
+                logger.warning(
+                    "failed to delete temporary snapshot after upload error",
+                    node=node.url,
+                    collection=collection,
+                    snapshot=snapshot.name,
+                    error=str(cleanup_error),
+                )
         return SnapshotRecord(
             node_index=index,
             key=key,
@@ -379,12 +482,15 @@ class ExecuteRestore:
     kubernetes: KubernetesPort
     indexing_poll_seconds: float = 5.0
     indexing_timeout_seconds: float = 3600.0
+    allow_cross_namespace: bool = True
 
     async def execute(self, spec: RestoreSpec, ref: ResourceRef) -> RestoreStatus:
         start_time = now_utc()
         source = await self.resolve_source(spec)
         credentials = await read_credentials(self.kubernetes, source.storage.credentials_secret_ref)
-        connection = await ResolveCluster(self.kubernetes).execute(spec.target_cluster_ref)
+        connection = await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+            spec.target_cluster_ref, spec.namespace
+        )
 
         await self.kubernetes.patch_status(
             ref,
@@ -410,6 +516,7 @@ class ExecuteRestore:
 
         restored: list[RestoredCollection] = []
         for index, collection in enumerate(collections):
+            progress = RestoreProgress(len(collections), index, collection)
             await self.kubernetes.patch_status(
                 ref,
                 RestoreStatus(
@@ -417,12 +524,23 @@ class ExecuteRestore:
                     start_time=start_time,
                     source_backup=source.description,
                     restored_collections=tuple(restored),
-                    progress=RestoreProgress(len(collections), index, collection),
+                    progress=progress,
+                ).to_dict(),
+            )
+            on_indexing = partial(
+                self.kubernetes.patch_status,
+                ref,
+                RestoreStatus(
+                    phase=RestorePhase.INDEXING,
+                    start_time=start_time,
+                    source_backup=source.description,
+                    restored_collections=tuple(restored),
+                    progress=progress,
                 ).to_dict(),
             )
             restored.append(
                 await self.restore_collection(
-                    spec, source, credentials, connection, manifest, collection
+                    spec, source, credentials, connection, manifest, collection, on_indexing
                 )
             )
 
@@ -456,12 +574,19 @@ class ExecuteRestore:
             )
         if not spec.backup_ref:
             raise ValueError("QdrantRestore needs either spec.backupRef or spec.source.s3")
+        check_namespace_allowed(
+            spec.namespace, spec.backup_ref.namespace, self.allow_cross_namespace
+        )
         body = await self.kubernetes.get_custom_resource(spec.backup_ref.to_resource_ref())
         if not body:
             raise LookupError(
                 f"QdrantBackup {spec.backup_ref.namespace}/{spec.backup_ref.name} not found"
             )
         status = BackupStatus.from_dict(body.get("status", {}))
+        if status.phase == BackupPhase.FAILED:
+            raise ValueError(
+                f"QdrantBackup {spec.backup_ref.name} failed: {status.error or 'unknown error'}"
+            )
         if status.phase != BackupPhase.COMPLETED:
             raise SourceNotReadyError(
                 f"QdrantBackup {spec.backup_ref.name} is {status.phase.value}, not Completed"
@@ -479,6 +604,7 @@ class ExecuteRestore:
         connection: ClusterConnection,
         manifest: BackupManifest,
         collection: str,
+        on_indexing: Callable[[], Awaitable[None]],
     ) -> RestoredCollection:
         target = spec.target_name(collection)
         original = collection if collection != target else None
@@ -493,6 +619,8 @@ class ExecuteRestore:
         try:
             for record in backup.snapshots:
                 await self.recover_node(spec, source, credentials, connection, target, record)
+            if spec.wait_for_indexing:
+                await on_indexing()
             points = await self.await_indexing(spec, connection.service, target)
         except Exception as error:
             return RestoredCollection(
@@ -529,8 +657,11 @@ class ExecuteRestore:
         deadline = asyncio.get_running_loop().time() + self.indexing_timeout_seconds
         while True:
             info = await self.qdrant.collection_info(node, collection)
-            if not spec.wait_for_indexing or info.get("status") == "green":
+            collection_status = info.get("status")
+            if not spec.wait_for_indexing or collection_status == "green":
                 return info.get("points_count")
+            if collection_status == "red":
+                raise RuntimeError(f"Collection {collection} entered red status during indexing")
             if asyncio.get_running_loop().time() >= deadline:
                 raise TimeoutError(f"Collection {collection} did not turn green in time")
             await asyncio.sleep(self.indexing_poll_seconds)
@@ -559,7 +690,7 @@ class ProcessSchedule:
             owner["metadata"].get("creationTimestamp")
         )
         slot = spec.due(now, baseline)
-        launched = await self.launch(spec, owner, slot, active) if slot else None
+        launched = await self.launch(spec, owner, slot, records, active) if slot else None
         last_schedule_time = slot if launched else status.last_schedule_time
         next_time = spec.next_slot(now)
         result = self.status_for(SchedulePhase.ACTIVE, status, records, active, next_time)
@@ -594,17 +725,30 @@ class ProcessSchedule:
         spec: BackupScheduleSpec,
         owner: Mapping[str, Any],
         slot: datetime,
+        records: list[BackupRecord],
         active: list[BackupRecord],
     ) -> str | None:
-        if active and spec.concurrency_policy == ConcurrencyPolicy.FORBID:
-            return None
-        if active and spec.concurrency_policy == ConcurrencyPolicy.REPLACE:
-            for record in active:
+        name = spec.backup_name(slot)
+        already_created = any(record.name == name for record in records)
+        other_active = [record for record in active if record.name != name]
+        if other_active and spec.concurrency_policy == ConcurrencyPolicy.FORBID:
+            return name if already_created else None
+        if other_active and spec.concurrency_policy == ConcurrencyPolicy.REPLACE:
+            for record in other_active:
                 await self.kubernetes.delete_custom_resource(
                     ResourceRef(BACKUPS, record.name, spec.namespace)
                 )
-        name = spec.backup_name(slot)
-        await self.kubernetes.create_custom_resource(spec.to_backup_resource(name, owner))
+                active.remove(record)
+                if record in records:
+                    records.remove(record)
+        if already_created:
+            return name
+        try:
+            await self.kubernetes.create_custom_resource(
+                BACKUPS, spec.to_backup_resource(name, owner)
+            )
+        except FileExistsError:
+            return name
         return name
 
     @staticmethod
@@ -638,11 +782,14 @@ class ReconcileCollection:
 
     qdrant: QdrantPort
     kubernetes: KubernetesPort
+    allow_cross_namespace: bool = True
 
     async def execute(
         self, spec: CollectionSpec, generation: int | None, current: CollectionStatus
     ) -> CollectionStatus:
-        connection = await ResolveCluster(self.kubernetes).execute(spec.cluster_ref)
+        connection = await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+            spec.cluster_ref, spec.namespace
+        )
         node = connection.service
         if not await self.qdrant.ready(node):
             raise ClusterNotReadyError(f"QdrantCluster {spec.cluster_ref.name} is not ready")
@@ -653,7 +800,7 @@ class ReconcileCollection:
         info = await self.qdrant.collection_info(node, name)
         config = info.get("config", {})
 
-        if not is_subset(spec.immutable_config(), config):
+        if not spec.immutable_matches(config):
             return self.status_for(
                 spec,
                 generation,
@@ -765,6 +912,7 @@ class ReconcileCollection:
             segments_count=info.get("segments_count"),
             payload_indexes=current.payload_indexes,
             aliases=current.aliases,
+            shard_keys=current.shard_keys,
             error=None if ready else message,
             observed_generation=generation,
             conditions=tuple(
@@ -786,13 +934,16 @@ class ReconcileCollection:
 class DeleteCollection:
     qdrant: QdrantPort
     kubernetes: KubernetesPort
+    allow_cross_namespace: bool = True
 
     async def execute(self, spec: CollectionSpec) -> bool:
         """Drop the collection when the policy says so. Returns whether it was dropped."""
         if spec.deletion_policy == DeletionPolicy.RETAIN:
             return False
         try:
-            connection = await ResolveCluster(self.kubernetes).execute(spec.cluster_ref)
+            connection = await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+                spec.cluster_ref, spec.namespace
+            )
         except ClusterNotFoundError:
             return False
         await self.qdrant.delete_collection(connection.service, spec.collection_name)
@@ -809,6 +960,7 @@ class IssueAccessKey:
 
     kubernetes: KubernetesPort
     token: TokenPort
+    allow_cross_namespace: bool = True
 
     async def execute(
         self,
@@ -818,19 +970,21 @@ class IssueAccessKey:
         owner: Mapping[str, Any],
         now: datetime,
     ) -> AccessKeyStatus:
-        body = await self.kubernetes.get_custom_resource(spec.cluster_ref.to_resource_ref())
-        if not body:
-            raise ClusterNotFoundError(f"QdrantCluster {spec.cluster_ref.name} not found")
-        cluster = ClusterSpec.from_dict(body["spec"], body["metadata"])
+        resolver = ResolveCluster(self.kubernetes, self.allow_cross_namespace)
+        try:
+            cluster = await resolver.load_cluster(spec.cluster_ref, spec.namespace)
+        except PermissionError as error:
+            return self.blocked(current, generation, "CrossNamespaceDenied", str(error))
         if not cluster.api_key.jwt_rbac:
             return self.blocked(
                 current, generation, "JwtRbacDisabled", "cluster spec.apiKey.jwtRbac is false"
             )
-        signing_key_ref = cluster.api_key.resolve_secret_ref(cluster.name, cluster.namespace)
-        if not signing_key_ref:
+        if not cluster.api_key_secret_refs():
             return self.blocked(current, generation, "ApiKeyMissing", "cluster has no apiKey")
 
-        api_key = await self.kubernetes.get_secret_value(signing_key_ref)
+        api_key = await resolver.read_api_key(cluster)
+        if not api_key:
+            return self.blocked(current, generation, "ApiKeyMissing", "cluster has no apiKey")
         fingerprint = key_fingerprint(api_key)
         if current.token_current(generation, fingerprint, await self.secret_present(spec), now):
             return current
@@ -914,13 +1068,18 @@ class ExecuteMigration:
 
     qdrant: QdrantPort
     kubernetes: KubernetesPort
+    allow_cross_namespace: bool = True
 
     async def execute(
         self, spec: MigrationSpec, ref: ResourceRef, current: MigrationStatus
     ) -> MigrationStatus:
         start_time = current.start_time or now_utc()
         source = await self.resolve_source(spec)
-        target = (await ResolveCluster(self.kubernetes).execute(spec.target_cluster_ref)).service
+        target = (
+            await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+                spec.target_cluster_ref, spec.namespace
+            )
+        ).service
         if not await self.qdrant.ready(target):
             raise ClusterNotReadyError(f"QdrantCluster {spec.target_cluster_ref.name} not ready")
 
@@ -999,7 +1158,11 @@ class ExecuteMigration:
 
     async def resolve_source(self, spec: MigrationSpec) -> QdrantNode:
         if spec.source.cluster_ref:
-            return (await ResolveCluster(self.kubernetes).execute(spec.source.cluster_ref)).service
+            return (
+                await ResolveCluster(self.kubernetes, self.allow_cross_namespace).execute(
+                    spec.source.cluster_ref, spec.namespace
+                )
+            ).service
         endpoint = spec.source.endpoint
         if not endpoint:
             raise ValueError("QdrantMigration source has neither clusterRef nor endpoint")
@@ -1050,18 +1213,17 @@ class ExecuteMigration:
             await self.qdrant.create_collection(
                 target, collection.target_name, create_body_from_config(config, spec.target)
             )
-        target_config: Mapping[str, Any] = (
-            await self.qdrant.collection_info(target, collection.target_name)
-        )["config"]
-        if not is_subset(vector_layout(config), vector_layout(target_config)):
+        target_info = await self.qdrant.collection_info(target, collection.target_name)
+        target_config: Mapping[str, Any] = target_info["config"]
+        if not is_subset(vector_layout(config), vector_layout(target_config)) or not (
+            sparse_vector_names(config) <= sparse_vector_names(target_config)
+        ):
             raise ValueError(
                 f"Collection {collection.target_name} on the target has different vector "
                 "sizes or distances than the source"
             )
         if not exists or spec.ensure_payload_indexes:
-            target_schema: Mapping[str, Any] = (
-                await self.qdrant.collection_info(target, collection.target_name)
-            ).get("payload_schema", {})
+            target_schema: Mapping[str, Any] = target_info.get("payload_schema", {})
             for field_name, field_schema in payload_indexes_from_schema(schema):
                 if field_name in target_schema:
                     continue
@@ -1115,12 +1277,14 @@ class ExecuteMigration:
             points, offset = await self.qdrant.scroll_points(
                 source, collection.name, offset, spec.batch_size
             )
+            if not points:
+                return copied
             for shard_key, group in self.route_page(spec, points, shard_keys).items():
                 await self.ensure_shard_key(spec, target, collection, shard_keys, shard_key)
                 await self.qdrant.upsert_points(target, collection.target_name, group, shard_key)
             copied += len(points)
             batches += 1
-            if offset is None or not points:
+            if offset is None:
                 return copied
             if batches % PROGRESS_EVERY_BATCHES == 0:
                 await report(copied, offset)

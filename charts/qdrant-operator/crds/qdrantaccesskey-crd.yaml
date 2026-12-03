@@ -50,6 +50,8 @@ spec:
               x-kubernetes-validations:
                 - rule: "has(self.access) != has(self.collections)"
                   message: "set exactly one of access (cluster-wide) or collections (per collection)"
+                - rule: "!has(self.ttl) || self.ttl.matches('[1-9]')"
+                  message: "ttl must be positive"
                 - rule: "!has(self.renewBefore) || has(self.ttl)"
                   message: "renewBefore needs ttl"
                 - rule: "self.clusterRef == oldSelf.clusterRef"
@@ -159,6 +161,7 @@ spec:
                   type: string
                 observedGeneration:
                   type: integer
+                  format: int64
                 conditions:
                   type: array
                   items:
