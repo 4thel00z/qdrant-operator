@@ -123,8 +123,17 @@ func (s Settings) Validate() error {
 	if s.Manager.MaxConcurrentLevels < 1 {
 		return fmt.Errorf("manager max-concurrent-levels %d: want at least 1", s.Manager.MaxConcurrentLevels)
 	}
+	if s.Manager.LeaseDuration <= 0 {
+		return fmt.Errorf("manager lease-duration %s: want a positive duration", s.Manager.LeaseDuration)
+	}
 	if s.Helm.Timeout <= 0 {
 		return fmt.Errorf("helm timeout %s: want a positive duration", s.Helm.Timeout)
+	}
+	if s.Qdrant.Timeout <= 0 {
+		return fmt.Errorf("qdrant timeout %s: want a positive duration", s.Qdrant.Timeout)
+	}
+	if s.Qdrant.SnapshotTimeout <= 0 {
+		return fmt.Errorf("qdrant snapshot-timeout %s: want a positive duration", s.Qdrant.SnapshotTimeout)
 	}
 	return nil
 }

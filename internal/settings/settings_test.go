@@ -76,9 +76,12 @@ func TestFlagsOverrideEnvironment(t *testing.T) {
 
 func TestRejectsInvalidValues(t *testing.T) {
 	cases := map[string][]string{
-		"log format":   {"--logging-format=xml"},
-		"one-shots":    {"--manager-max-concurrent-one-shots=0"},
-		"helm timeout": {"--helm-timeout=0s"},
+		"log format":       {"--logging-format=xml"},
+		"one-shots":        {"--manager-max-concurrent-one-shots=0"},
+		"lease duration":   {"--manager-lease-duration=0s"},
+		"helm timeout":     {"--helm-timeout=0s"},
+		"qdrant timeout":   {"--qdrant-timeout=0s"},
+		"snapshot timeout": {"--qdrant-snapshot-timeout=-1s"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"helm.sh/helm/v4/pkg/cli"
 )
@@ -37,12 +38,14 @@ func (s chartSource) remote() bool {
 
 type locateFunc func(reference string, settings *cli.EnvSettings) (string, error)
 
-// chartCache keeps one archive per exact chart version under dir.
+// chartCache keeps one archive per exact chart version under dir and serializes cache-miss downloads
+// so concurrent reconciles do not race on Helm's shared cache directories.
 type chartCache struct {
 	dir string
+	mu  sync.Mutex
 }
 
-func (c chartCache) archivePath(source chartSource, version string) string {
+func (c *chartCache) archivePath(source chartSource, version string) string {
 	sum := sha256.Sum256([]byte(source.RepoURL + "\n" + source.Reference))
 	name := path.Base(source.Reference) + "-" + version + ".tgz"
 	return filepath.Join(c.dir, "charts", hex.EncodeToString(sum[:8]), name)
@@ -54,7 +57,15 @@ func cacheable(source chartSource, version string) bool {
 
 // fetch returns the local path of the chart archive, downloading through
 // locate only when the version is not cached yet.
-func (c chartCache) fetch(source chartSource, version string, settings *cli.EnvSettings, locate locateFunc) (string, error) {
+func (c *chartCache) fetch(source chartSource, version string, settings *cli.EnvSettings, locate locateFunc) (string, error) {
+	if cacheable(source, version) {
+		cached := c.archivePath(source, version)
+		if _, err := os.Stat(cached); err == nil {
+			return cached, nil
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if !cacheable(source, version) {
 		return locate(source.Reference, settings)
 	}

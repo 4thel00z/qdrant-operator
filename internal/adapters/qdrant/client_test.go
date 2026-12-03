@@ -644,3 +644,27 @@ func TestTLSNodeIsVerifiedAgainstTheClusterCA(t *testing.T) {
 		t.Fatal("want an error for a CA that holds no certificate")
 	}
 }
+
+func TestClientReusesKeepAliveConnections(t *testing.T) {
+	var mu sync.Mutex
+	remotes := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		remotes[r.RemoteAddr]++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"result":{"collections":[]}}`)
+	}))
+	defer server.Close()
+
+	client := newClient(t, 5*time.Second, 5*time.Second)
+	node := domain.QdrantNode{URL: server.URL}
+	for range 5 {
+		must(t, client.Ready(context.Background(), node))
+		_, err := client.ListCollections(context.Background(), node)
+		must(t, err)
+	}
+	if len(remotes) != 1 {
+		t.Fatalf("expected 1 reused TCP connection, observed %d distinct remote addrs: %v", len(remotes), remotes)
+	}
+}

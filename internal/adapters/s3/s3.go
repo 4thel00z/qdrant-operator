@@ -4,8 +4,11 @@ package s3
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -24,7 +27,18 @@ const (
 	UploadConcurrency = 2
 )
 
-// Adapter builds a client per call, so no connection or credential outlives its operation.
+// sharedHTTPClient pools idle connections across short-lived awss3.Client instances while credentials stay scoped to each call.
+var sharedHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+	},
+}
+
+// Adapter builds a client per call, so no credential outlives its operation, while sharing the underlying HTTP transport pool.
 type Adapter struct{}
 
 type countingReader struct {
@@ -48,9 +62,18 @@ func client(storage domain.S3StorageSpec, creds domain.S3Credentials) *awss3.Cli
 		Credentials:                credentials.NewStaticCredentialsProvider(creds.AccessKeyID, creds.SecretAccessKey, ""),
 		UsePathStyle:               storage.ForcePathStyle,
 		BaseEndpoint:               endpoint(storage),
+		HTTPClient:                 sharedHTTPClient,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 	})
+}
+
+func normalizePrefix(prefix string) (string, error) {
+	cleaned := strings.Trim(prefix, "/")
+	if cleaned == "" {
+		return "", errors.New("storage prefix is empty")
+	}
+	return cleaned + "/", nil
 }
 
 func endpoint(storage domain.S3StorageSpec) *string {
@@ -108,11 +131,15 @@ func (Adapter) GetObject(ctx context.Context, storage domain.S3StorageSpec, cred
 }
 
 func (Adapter) DeletePrefix(ctx context.Context, storage domain.S3StorageSpec, creds domain.S3Credentials, prefix string) (int, error) {
+	normalized, err := normalizePrefix(prefix)
+	if err != nil {
+		return 0, fmt.Errorf("delete under %s: %w", storage.URI(prefix), err)
+	}
 	s3 := client(storage, creds)
 	deleted := 0
 	pages := awss3.NewListObjectsV2Paginator(s3, &awss3.ListObjectsV2Input{
 		Bucket: aws.String(storage.Bucket),
-		Prefix: aws.String(prefix + "/"),
+		Prefix: aws.String(normalized),
 	})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
@@ -143,11 +170,15 @@ func (Adapter) DeletePrefix(ctx context.Context, storage domain.S3StorageSpec, c
 }
 
 func (Adapter) AbortUploads(ctx context.Context, storage domain.S3StorageSpec, creds domain.S3Credentials, prefix string) (int, error) {
+	normalized, err := normalizePrefix(prefix)
+	if err != nil {
+		return 0, fmt.Errorf("abort uploads %s: %w", storage.URI(prefix), err)
+	}
 	s3 := client(storage, creds)
 	aborted := 0
 	input := &awss3.ListMultipartUploadsInput{
 		Bucket: aws.String(storage.Bucket),
-		Prefix: aws.String(prefix + "/"),
+		Prefix: aws.String(normalized),
 	}
 	for {
 		page, err := s3.ListMultipartUploads(ctx, input)

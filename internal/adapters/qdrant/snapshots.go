@@ -22,7 +22,7 @@ type snapshotDescription struct {
 func (c *Client) CreateSnapshot(ctx context.Context, node domain.QdrantNode, collection string) (domain.Snapshot, error) {
 	r := c.slow(node, http.MethodPost, route("collections", collection, "snapshots"))
 	r.query = waiting()
-	result, err := call[snapshotDescription](ctx, r)
+	result, err := call[snapshotDescription](ctx, c, r)
 	if err != nil {
 		return domain.Snapshot{}, err
 	}
@@ -31,7 +31,7 @@ func (c *Client) CreateSnapshot(ctx context.Context, node domain.QdrantNode, col
 
 func (c *Client) StreamSnapshot(ctx context.Context, node domain.QdrantNode, collection string, snapshotName string) (io.ReadCloser, error) {
 	r := c.slow(node, http.MethodGet, route("collections", collection, "snapshots", snapshotName))
-	response, cancel, err := send(ctx, r)
+	response, cancel, err := c.send(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (c *Client) StreamSnapshot(ctx context.Context, node domain.QdrantNode, col
 }
 
 func (c *Client) ListSnapshots(ctx context.Context, node domain.QdrantNode, collection string) ([]domain.SnapshotInfo, error) {
-	items, err := call[[]snapshotDescription](ctx, c.plain(node, http.MethodGet, route("collections", collection, "snapshots")))
+	items, err := call[[]snapshotDescription](ctx, c, c.plain(node, http.MethodGet, route("collections", collection, "snapshots")))
 	if errors.Is(err, ports.ErrNotFound) {
 		return []domain.SnapshotInfo{}, nil
 	}

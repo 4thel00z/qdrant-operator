@@ -15,7 +15,7 @@ func (c *Client) ListCollections(ctx context.Context, node domain.QdrantNode) ([
 		Collections []struct {
 			Name string `json:"name"`
 		} `json:"collections"`
-	}](ctx, c.plain(node, http.MethodGet, route("collections")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("collections")))
 	if err != nil {
 		return nil, err
 	}
@@ -27,13 +27,13 @@ func (c *Client) ListCollections(ctx context.Context, node domain.QdrantNode) ([
 }
 
 func (c *Client) CollectionInfo(ctx context.Context, node domain.QdrantNode, collection string) (domain.JSON, error) {
-	return call[domain.JSON](ctx, c.plain(node, http.MethodGet, route("collections", collection)))
+	return call[domain.JSON](ctx, c, c.plain(node, http.MethodGet, route("collections", collection)))
 }
 
 func (c *Client) CollectionExists(ctx context.Context, node domain.QdrantNode, collection string) (bool, error) {
 	result, err := call[struct {
 		Exists bool `json:"exists"`
-	}](ctx, c.plain(node, http.MethodGet, route("collections", collection, "exists")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("collections", collection, "exists")))
 	return result.Exists, err
 }
 
@@ -63,7 +63,7 @@ func (c *Client) ListAliases(ctx context.Context, node domain.QdrantNode) (map[s
 			AliasName      string `json:"alias_name"`
 			CollectionName string `json:"collection_name"`
 		} `json:"aliases"`
-	}](ctx, c.plain(node, http.MethodGet, route("aliases")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("aliases")))
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (c *Client) ListShardKeys(ctx context.Context, node domain.QdrantNode, coll
 		ShardKeys []struct {
 			Key any `json:"key"`
 		} `json:"shard_keys"`
-	}](ctx, c.plain(node, http.MethodGet, route("collections", collection, "shards")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("collections", collection, "shards")))
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func (c *Client) CountPoints(ctx context.Context, node domain.QdrantNode, collec
 	r.body = domain.JSON{"exact": exact}
 	result, err := call[struct {
 		Count int64 `json:"count"`
-	}](ctx, r)
+	}](ctx, c, r)
 	if err != nil {
 		return 0, fmt.Errorf("count points of %s: %w", collection, err)
 	}

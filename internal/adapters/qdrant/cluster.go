@@ -17,7 +17,7 @@ func (c *Client) ClusterTopology(ctx context.Context, node domain.QdrantNode) (d
 		Peers  map[string]struct {
 			URI string `json:"uri"`
 		} `json:"peers"`
-	}](ctx, c.plain(node, http.MethodGet, route("cluster")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("cluster")))
 	if err != nil {
 		return domain.ClusterTopology{}, err
 	}
@@ -55,7 +55,7 @@ func (c *Client) CollectionShards(ctx context.Context, node domain.QdrantNode, c
 		} `json:"remote_shards"`
 		ShardTransfers       []struct{} `json:"shard_transfers"`
 		ReshardingOperations []struct{} `json:"resharding_operations"`
-	}](ctx, c.plain(node, http.MethodGet, route("collections", collection, "cluster")))
+	}](ctx, c, c.plain(node, http.MethodGet, route("collections", collection, "cluster")))
 	if err != nil {
 		return domain.CollectionShards{}, err
 	}
@@ -87,7 +87,7 @@ func (c *Client) ReplicationFactors(ctx context.Context, node domain.QdrantNode)
 				} `json:"config"`
 			} `json:"collections"`
 		} `json:"collections"`
-	}](ctx, r)
+	}](ctx, c, r)
 	if err != nil {
 		return nil, err
 	}

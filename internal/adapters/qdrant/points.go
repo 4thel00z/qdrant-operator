@@ -17,7 +17,7 @@ func (c *Client) ScrollPoints(ctx context.Context, node domain.QdrantNode, colle
 	result, err := call[struct {
 		Points         []domain.Point `json:"points"`
 		NextPageOffset domain.PointID `json:"next_page_offset"`
-	}](ctx, r)
+	}](ctx, c, r)
 	if err != nil {
 		return nil, domain.PointID{}, err
 	}

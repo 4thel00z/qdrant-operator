@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4thel00z/qdrant-operator/internal/domain"
@@ -21,16 +22,20 @@ import (
 )
 
 const (
-	readyTimeout    = 5 * time.Second
-	errorBodyLimit  = 64 * 1024
-	apiKeyHeader    = "api-key"
-	jsonContentType = "application/json"
+	readyTimeout     = 5 * time.Second
+	errorBodyLimit   = 64 * 1024
+	apiKeyHeader     = "api-key"
+	jsonContentType  = "application/json"
+	maxCachedClients = 64
 )
 
-// Client talks to any node it is handed; it holds no connection, so a node whose certificate or address changes is never stale.
+// Client talks to any node it is handed, pooling HTTP transports keyed by CA certificate so
+// connections are reused while a rotated certificate immediately gets a fresh trust pool.
 type Client struct {
 	timeout         time.Duration
 	snapshotTimeout time.Duration
+	mu              sync.Mutex
+	clients         map[string]*http.Client
 }
 
 var _ ports.Qdrant = (*Client)(nil)
@@ -63,24 +68,43 @@ func waiting() url.Values {
 	return url.Values{"wait": {"true"}}
 }
 
-func httpClient(node domain.QdrantNode) (*http.Client, error) {
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DisableKeepAlives: true}
-	if node.CACert != "" {
+func (c *Client) httpClient(caCert string) (*http.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.clients[caCert]; ok {
+		return existing, nil
+	}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+	if caCert != "" {
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
 		}
-		if !pool.AppendCertsFromPEM([]byte(node.CACert)) {
+		if !pool.AppendCertsFromPEM([]byte(caCert)) {
 			return nil, errors.New("CA certificate holds no PEM certificate")
 		}
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
-	return &http.Client{Transport: transport}, nil
+	if c.clients == nil || len(c.clients) >= maxCachedClients {
+		for _, old := range c.clients {
+			old.CloseIdleConnections()
+		}
+		c.clients = make(map[string]*http.Client)
+	}
+	client := &http.Client{Transport: transport}
+	c.clients[caCert] = client
+	return client, nil
 }
 
 // send performs the request and returns the response whatever its status; the caller must call cancel once done with the body.
-func send(ctx context.Context, r request) (*http.Response, context.CancelFunc, error) {
-	client, err := httpClient(r.node)
+func (c *Client) send(ctx context.Context, r request) (*http.Response, context.CancelFunc, error) {
+	client, err := c.httpClient(r.node.CACert)
 	if err != nil {
 		return nil, nil, fmt.Errorf("qdrant at %s: %w", r.node.URL, err)
 	}
@@ -153,7 +177,7 @@ func failed(r request, err error) error {
 
 // execute runs the request and discards a successful reply's body.
 func (c *Client) execute(ctx context.Context, r request) error {
-	response, cancel, err := send(ctx, r)
+	response, cancel, err := c.send(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -169,9 +193,9 @@ func (c *Client) execute(ctx context.Context, r request) error {
 }
 
 // call runs the request and decodes the "result" of the reply; numbers inside free-form objects stay json.Number.
-func call[T any](ctx context.Context, r request) (T, error) {
+func call[T any](ctx context.Context, c *Client, r request) (T, error) {
 	var result T
-	response, cancel, err := send(ctx, r)
+	response, cancel, err := c.send(ctx, r)
 	if err != nil {
 		return result, err
 	}
@@ -186,6 +210,7 @@ func call[T any](ctx context.Context, r request) (T, error) {
 	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
 		return result, failed(r, fmt.Errorf("decode reply: %w", err))
 	}
+	_, _ = io.Copy(io.Discard, response.Body)
 	decoder := json.NewDecoder(bytes.NewReader(envelope.Result))
 	decoder.UseNumber()
 	if err := decoder.Decode(&result); err != nil {
@@ -205,7 +230,7 @@ func (c *Client) slow(node domain.QdrantNode, method string, path string) reques
 // Ready returns nil when the node answers /readyz with 200, otherwise why it does not.
 func (c *Client) Ready(ctx context.Context, node domain.QdrantNode) error {
 	r := request{node: node, timeout: readyTimeout, method: http.MethodGet, path: "/readyz"}
-	response, cancel, err := send(ctx, r)
+	response, cancel, err := c.send(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -214,6 +239,7 @@ func (c *Client) Ready(ctx context.Context, node domain.QdrantNode) error {
 	if response.StatusCode != http.StatusOK {
 		return failed(r, replyError(response))
 	}
+	_, _ = io.Copy(io.Discard, response.Body)
 	return nil
 }
 

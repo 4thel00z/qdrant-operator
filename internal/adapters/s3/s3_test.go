@@ -217,3 +217,23 @@ func TestPresignedURLCarriesExpiry(t *testing.T) {
 		t.Fatalf("url %q lacks the expiry", url)
 	}
 }
+
+func TestDeletePrefixAndAbortUploadsNormalizeAndRejectEmptyPrefix(t *testing.T) {
+	storage, backend := server(t)
+	adapter := s3.Adapter{}
+	for _, empty := range []string{"", "/", "///"} {
+		if _, err := adapter.DeletePrefix(context.Background(), storage, creds, empty); err == nil {
+			t.Errorf("DeletePrefix(%q): want error", empty)
+		}
+		if _, err := adapter.AbortUploads(context.Background(), storage, creds, empty); err == nil {
+			t.Errorf("AbortUploads(%q): want error", empty)
+		}
+	}
+	if _, err := backend.PutObject(bucket, "demo/a", nil, strings.NewReader("x"), 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := adapter.DeletePrefix(context.Background(), storage, creds, "/demo/")
+	if err != nil || deleted != 1 {
+		t.Fatalf("DeletePrefix(/demo/) = %d, %v; want 1, nil", deleted, err)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"helm.sh/helm/v4/pkg/action"
@@ -202,5 +204,42 @@ func TestLoadChartFromLocalDirectory(t *testing.T) {
 
 	if _, err := adapter.loadChart(upgrade.LocateChart, "0.1.0"); err != nil {
 		t.Fatalf("loadChart: %v", err)
+	}
+}
+
+func TestChartCacheDeduplicatesConcurrentDownloads(t *testing.T) {
+	dir := t.TempDir()
+	staged := filepath.Join(dir, "tiny-1.0.0.tgz")
+	if err := os.WriteFile(staged, packagedChart(t, "1.0.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cache := chartCache{dir: filepath.Join(dir, "cache")}
+	source := chartSource{Reference: "tiny", RepoURL: "https://example.com"}
+
+	var calls atomic.Int32
+	locate := func(string, *cli.EnvSettings) (string, error) {
+		calls.Add(1)
+		return staged, nil
+	}
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := cache.fetch(source, "1.0.0", nil, locate); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent fetch: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("locate called %d times, want 1", got)
 	}
 }

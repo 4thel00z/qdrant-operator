@@ -68,3 +68,9 @@ func TestPyJWTTokenDecodesToTheSameClaims(t *testing.T) {
 		t.Fatalf("claims %v, want %v", got, pyjwtClaims())
 	}
 }
+
+func TestEmptySecretIsRejected(t *testing.T) {
+	if _, err := (jwt.Adapter{}).Sign(domain.JSON{"sub": "alice"}, ""); err == nil {
+		t.Fatal("expected an error when signing secret is empty")
+	}
+}
