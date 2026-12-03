@@ -41,7 +41,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 	}
 	current, err := translate.RestoreStatusFromAPI(object.Status)
 	if err != nil {
-		return r.fail(ctx, object, time.Now(), err)
+		return r.fail(ctx, object, domain.RestoreStatus{}, time.Now(), err)
 	}
 	if current.Phase == domain.RestoreCompleted || current.Phase == domain.RestoreFailed {
 		return ctrl.Result{}, nil
@@ -49,7 +49,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 	started := time.Now()
 	spec, err := translate.RestoreSpecFromAPI(object.Name, object.Namespace, object.Spec)
 	if err != nil {
-		return r.fail(ctx, object, started, err)
+		return r.fail(ctx, object, current, started, err)
 	}
 	ref := domain.ResourceRef{Kind: domain.Restores, Name: object.Name, Namespace: object.Namespace}
 	result, err := usecases.NewExecuteRestore(r.Qdrant, r.Storage, r.Kubernetes, r.Clock).Execute(ctx, spec, ref)
@@ -60,7 +60,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 		return r.WaitFor(ctx, object, err, r.Timing.Retry)
 	}
 	if err != nil {
-		return r.fail(ctx, object, started, err)
+		return r.fail(ctx, object, current, started, err)
 	}
 	r.Metrics.OperationFinished(domain.Restores, string(result.Phase), time.Since(started))
 	if err := r.WriteStatus(ctx, object, translate.RestoreStatusToAPI(result)); err != nil {
@@ -70,10 +70,29 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, request ctrl.Request)
 	return ctrl.Result{}, nil
 }
 
-func (r *RestoreReconciler) fail(ctx context.Context, object *qdrantv1alpha1.QdrantRestore, started time.Time, cause error) (ctrl.Result, error) {
+func (r *RestoreReconciler) fail(ctx context.Context, object *qdrantv1alpha1.QdrantRestore, current domain.RestoreStatus, started time.Time, cause error) (ctrl.Result, error) {
 	r.Metrics.OperationFinished(domain.Restores, "failed", time.Since(started))
-	failed := domain.RestoreStatus{Phase: domain.RestoreFailed, Error: cause.Error()}
-	if err := r.WriteStatus(ctx, object, translate.RestoreStatusToAPI(failed)); err != nil {
+	latest := &qdrantv1alpha1.QdrantRestore{}
+	if err := r.Live.Get(ctx, client.ObjectKeyFromObject(object), latest); err == nil {
+		if parsed, parseErr := translate.RestoreStatusFromAPI(latest.Status); parseErr == nil {
+			current = parsed
+		}
+	}
+	now := r.Clock()
+	if current.StartTime.IsZero() {
+		current.StartTime = now
+	}
+	current.Phase = domain.RestoreFailed
+	current.CompletionTime = now
+	current.Error = cause.Error()
+	current.Conditions = domain.SetCondition(current.Conditions, domain.Condition{
+		Type:               "Complete",
+		Status:             domain.ConditionFalse,
+		LastTransitionTime: now,
+		Reason:             "RestoreFailed",
+		Message:            cause.Error(),
+	})
+	if err := r.WriteStatus(ctx, object, translate.RestoreStatusToAPI(current)); err != nil {
 		return ctrl.Result{}, err
 	}
 	return Stop(fmt.Errorf("restore failed: %w", cause))

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -41,6 +42,10 @@ func (r *ClusterReconciler) SetupWithManager(manager ctrl.Manager, concurrency i
 func (r *ClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	object := &qdrantv1alpha1.QdrantCluster{}
 	if err := r.Client.Get(ctx, request.NamespacedName, object); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Metrics.ForgetCluster(request.Namespace, request.Name)
+			r.memory.forget(request.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !object.DeletionTimestamp.IsZero() {
@@ -156,11 +161,11 @@ func (r *ClusterReconciler) observe(ctx context.Context, key types.NamespacedNam
 	if err != nil {
 		return r.failed(ctx, err)
 	}
-	r.Metrics.SetClusterStatus(spec.Namespace, spec.Name, result)
 	result, peerErr := r.recoverPeers(ctx, key, spec, result, memory, now)
 	if Interrupted(ctx) {
 		return ctrl.Result{}, ctx.Err()
 	}
+	r.Metrics.SetClusterStatus(spec.Namespace, spec.Name, result)
 	if !reflect.DeepEqual(result, current) {
 		if err := r.WriteStatus(ctx, object, translate.ClusterStatusToAPI(result)); err != nil {
 			return ctrl.Result{}, err

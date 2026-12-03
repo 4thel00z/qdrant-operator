@@ -177,7 +177,7 @@ func TestBackupControllerWritesFailedOnAPermanentError(t *testing.T) {
 
 	eventually(t, func() (bool, string) {
 		status := fetch(t, w, "volumes", &qdrantv1alpha1.QdrantBackup{}).Status
-		return status.Phase == "Failed" && status.Error != "", fmt.Sprintf("status %+v", status)
+		return status.Phase == "Failed" && status.Error != "" && status.StartTime != "" && status.CompletionTime != "" && len(status.Conditions) > 0, fmt.Sprintf("status %+v", status)
 	})
 }
 

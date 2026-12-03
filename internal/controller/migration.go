@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 
 	qdrantv1alpha1 "github.com/4thel00z/qdrant-operator/api/v1alpha1"
@@ -48,9 +49,13 @@ func (r *MigrationReconciler) SetupWithManager(manager ctrl.Manager, concurrency
 func (r *MigrationReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	object := &qdrantv1alpha1.QdrantMigration{}
 	if err := r.Live.Get(ctx, request.NamespacedName, object); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.resetAttempts(request.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !object.DeletionTimestamp.IsZero() {
+		r.resetAttempts(request.NamespacedName)
 		return ctrl.Result{}, nil
 	}
 	switch object.Status.Phase {

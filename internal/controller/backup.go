@@ -45,12 +45,12 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, request ctrl.Request) 
 	ref := domain.ResourceRef{Kind: domain.Backups, Name: object.Name, Namespace: object.Namespace}
 	current, err := translate.BackupStatusFromAPI(object.Status)
 	if err != nil {
-		return r.fail(ctx, object, time.Now(), err)
+		return r.fail(ctx, object, domain.BackupStatus{}, time.Now(), err)
 	}
 	if !current.Finished() {
 		spec, err := translate.BackupSpecFromAPI(object.Name, object.Namespace, object.Spec)
 		if err != nil {
-			return r.fail(ctx, object, time.Now(), err)
+			return r.fail(ctx, object, current, time.Now(), err)
 		}
 		started := time.Now()
 		result, err := usecases.ExecuteBackup{Qdrant: r.Qdrant, Storage: r.Storage, Kubernetes: r.Kubernetes, Clock: r.Clock}.Execute(ctx, spec, ref, &current)
@@ -61,7 +61,7 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, request ctrl.Request) 
 			return r.WaitFor(ctx, object, err, r.Timing.Retry)
 		}
 		if err != nil {
-			return r.fail(ctx, object, started, err)
+			return r.fail(ctx, object, current, started, err)
 		}
 		r.Metrics.OperationFinished(domain.Backups, string(result.Phase), time.Since(started))
 		if err := r.WriteStatus(ctx, object, translate.BackupStatusToAPI(result)); err != nil {
@@ -73,10 +73,29 @@ func (r *BackupReconciler) Reconcile(ctx context.Context, request ctrl.Request) 
 	return r.expire(ctx, ref, current)
 }
 
-func (r *BackupReconciler) fail(ctx context.Context, object *qdrantv1alpha1.QdrantBackup, started time.Time, cause error) (ctrl.Result, error) {
+func (r *BackupReconciler) fail(ctx context.Context, object *qdrantv1alpha1.QdrantBackup, current domain.BackupStatus, started time.Time, cause error) (ctrl.Result, error) {
 	r.Metrics.OperationFinished(domain.Backups, "failed", time.Since(started))
-	failed := domain.BackupStatus{Phase: domain.BackupFailed, Error: cause.Error()}
-	if err := r.WriteStatus(ctx, object, translate.BackupStatusToAPI(failed)); err != nil {
+	latest := &qdrantv1alpha1.QdrantBackup{}
+	if err := r.Live.Get(ctx, client.ObjectKeyFromObject(object), latest); err == nil {
+		if parsed, parseErr := translate.BackupStatusFromAPI(latest.Status); parseErr == nil {
+			current = parsed
+		}
+	}
+	now := r.Clock()
+	if current.StartTime.IsZero() {
+		current.StartTime = now
+	}
+	current.Phase = domain.BackupFailed
+	current.CompletionTime = now
+	current.Error = cause.Error()
+	current.Conditions = domain.SetCondition(current.Conditions, domain.Condition{
+		Type:               "Complete",
+		Status:             domain.ConditionFalse,
+		LastTransitionTime: now,
+		Reason:             "BackupFailed",
+		Message:            cause.Error(),
+	})
+	if err := r.WriteStatus(ctx, object, translate.BackupStatusToAPI(current)); err != nil {
 		return ctrl.Result{}, err
 	}
 	return Stop(fmt.Errorf("backup failed: %w", cause))
