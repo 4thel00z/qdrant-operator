@@ -124,8 +124,8 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Clusters not Running",
-      "description": "QdrantClusters in a phase other than Running.",
+      "title": "Clusters needing attention",
+      "description": "QdrantClusters not Running or with a condition an alert fires on.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -142,7 +142,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "count(max by (namespace, name) (qdrant_operator_cluster_phase{namespace=~\"$namespace\", phase!=\"Running\"}) == 1) or vector(0)",
+          "expr": "count(max by (namespace, name) (qdrant_operator_cluster_phase{namespace=~\"$namespace\", phase!=\"Running\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Ready\", status=\"False\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"HelmApplyFailed\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"VersionSkipBlocked\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"ScaleDownBlocked\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"ScaleDownUnsafe\", status=\"True\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"DeadPeers\", status=\"True\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"ShardsAvailable\", status=\"False\"} == 1)) or vector(0)",
           "refId": "A",
           "legendFormat": "Clusters not Running"
         }
@@ -332,8 +332,8 @@
     {
       "id": 6,
       "type": "table",
-      "title": "Cluster conditions",
-      "description": "Ready, Progressing, ScaleDownUnsafe and DeadPeers with status and reason; kubectl describe qc shows the messages.",
+      "title": "Cluster conditions needing attention",
+      "description": "Conditions an alert fires on, with status and reason; kubectl describe qc shows the messages.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -350,7 +350,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (namespace, name, type, status, reason) (qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=~\"Ready|Progressing|ScaleDownUnsafe|DeadPeers|ShardsAvailable\"})",
+          "expr": "max by (namespace, name, type, status, reason) (qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Ready\", status=\"False\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"HelmApplyFailed\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"VersionSkipBlocked\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"Progressing\", status=\"False\", reason=\"ScaleDownBlocked\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"ScaleDownUnsafe\", status=\"True\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"DeadPeers\", status=\"True\"} == 1 or qdrant_operator_cluster_condition{namespace=~\"$namespace\", type=\"ShardsAvailable\", status=\"False\"} == 1)",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -370,7 +370,9 @@
         }
       ],
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "noValue": "none"
+        },
         "overrides": []
       },
       "options": {
