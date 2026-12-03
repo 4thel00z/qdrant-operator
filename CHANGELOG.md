@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/4thel00z/qdrant-operator/compare/v0.10.0...v0.10.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **chart:** show clusters with failing conditions on the dashboard ([46cad98](https://github.com/4thel00z/qdrant-operator/commit/46cad98e14848df2d40bfc448764f6dd69778b0d))
+* **chart:** show clusters with failing conditions on the dashboard ([2d58cc1](https://github.com/4thel00z/qdrant-operator/commit/2d58cc1292225a9cb9192a32949166c189585f21))
+
 ## [0.10.0](https://github.com/4thel00z/qdrant-operator/compare/v0.9.0...v0.10.0) (2026-12-02)
 
 
