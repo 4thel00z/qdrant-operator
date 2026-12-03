@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.2](https://github.com/4thel00z/qdrant-operator/compare/v0.10.1...v0.10.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **adapters:** pool HTTP transports, synchronize Helm cache, and validate secrets and timeouts ([48a3dff](https://github.com/4thel00z/qdrant-operator/commit/48a3dffb4ca261ded85ba46dc3652641b43f9af1))
+* **cluster:** read auto-generated API key from generated-keys secret ([ea2cb5e](https://github.com/4thel00z/qdrant-operator/commit/ea2cb5e443a29107284621274a503fe85ccf13ba))
+* **controller:** preserve failed backup/restore status and clean up deleted resource state ([667918a](https://github.com/4thel00z/qdrant-operator/commit/667918ac1b8e80a5d733ff83a2ff0532ef9bdce0))
+* **usecases:** harden schedule idempotency, shard survey, shard keys, and backup cleanup ([07b6cfb](https://github.com/4thel00z/qdrant-operator/commit/07b6cfb817ae13c8419976bb7bb71a4a6361fd39))
+
 ## [0.10.1](https://github.com/4thel00z/qdrant-operator/compare/v0.10.0...v0.10.1) (2026-12-03)
 
 
